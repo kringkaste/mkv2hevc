@@ -1,4 +1,4 @@
-//! Auftragsmodell und Persistenz als JSON im State-Verzeichnis.
+//! Job model, persisted as JSON in the state directory.
 
 use std::path::{Path, PathBuf};
 
@@ -29,13 +29,13 @@ impl ItemStatus {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            ItemStatus::Pending => "wartet",
-            ItemStatus::Running => "läuft",
-            ItemStatus::Done => "fertig",
-            ItemStatus::Skipped => "übersprungen",
-            ItemStatus::Failed => "Fehler",
+            ItemStatus::Pending => tr!("status.pending"),
+            ItemStatus::Running => tr!("status.running"),
+            ItemStatus::Done => tr!("status.done"),
+            ItemStatus::Skipped => tr!("status.skipped"),
+            ItemStatus::Failed => tr!("status.failed"),
         }
     }
 }
@@ -56,7 +56,7 @@ pub struct Job {
     pub id: String,
     pub created: DateTime<Local>,
     pub target_dir: PathBuf,
-    /// Profile zum Zeitpunkt des Starts (inkl. Änderungen in der TUI).
+    /// Profiles at start time (including changes made in the TUI).
     pub profiles: Profiles,
     pub ffmpeg: String,
     pub items: Vec<JobItem>,
@@ -90,17 +90,17 @@ impl Job {
         self.open_count() == 0
     }
 
-    /// Nach einem Absturz/Abbruch: laufende Einträge wieder auf "wartet" setzen.
+    /// After a crash or abort: set running entries back to pending.
     pub fn reset_running(&mut self) {
         for i in &mut self.items {
             if i.status == ItemStatus::Running {
                 i.status = ItemStatus::Pending;
-                i.message = Some("unterbrochen".into());
+                i.message = Some(tr!("message.interrupted"));
             }
         }
     }
 
-    /// Schreibt atomar (tmp + rename).
+    /// Writes atomically (tmp + rename).
     pub fn save(&self, jobs_dir: &Path) -> Result<()> {
         std::fs::create_dir_all(jobs_dir)?;
         let path = jobs_dir.join(self.file_name());
@@ -111,12 +111,12 @@ impl Job {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        let data = std::fs::read(path).with_context(|| format!("{} nicht lesbar", path.display()))?;
-        serde_json::from_slice(&data).with_context(|| format!("{} fehlerhaft", path.display()))
+        let data = std::fs::read(path).with_context(|| tr!("file.unreadable", path = path.display()))?;
+        serde_json::from_slice(&data).with_context(|| tr!("file.invalid", path = path.display()))
     }
 }
 
-/// Alle unvollständigen Aufträge, neueste zuerst.
+/// All unfinished jobs, newest first.
 pub fn find_incomplete(jobs_dir: &Path) -> Vec<(PathBuf, Job)> {
     let Ok(rd) = std::fs::read_dir(jobs_dir) else {
         return Vec::new();

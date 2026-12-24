@@ -1,77 +1,80 @@
-# mkv2hevc – Beispielkonfiguration
-# Ablage: ~/.config/mkv2hevc/config.toml (wird beim ersten Start mit Defaults angelegt)
+# mkv2hevc – example configuration
+# Location: ~/.config/mkv2hevc/config.toml (created with defaults on first start)
+
+# UI language: "auto" (from LC_ALL, LC_MESSAGES, LANG), "de" or "en"
+language = "auto"
 
 [tools]
 ffmpeg = "ffmpeg"
 ffprobe = "ffprobe"
 
 [paths]
-# Startverzeichnis des Browsers (sonst aktuelles Verzeichnis bzw. CLI-Argument)
-# source = "/srv/archiv/makemkv"
-# Vorbelegung für das Zielverzeichnis
-# target = "/srv/archiv/hevc"
+# Start directory of the browser (otherwise the CLI argument or current directory)
+# source = "/srv/archive/makemkv"
+# Default target directory
+# target = "/srv/archive/hevc"
 
 [analysis]
-# Anzahl der idet-Stichproben (gleichmäßig über die Laufzeit verteilt) und Frames pro Stichprobe
+# Number of idet samples (spread evenly over the runtime) and frames per sample
 samples = 5
 sample_frames = 400
-# Mindestanteil auswertbarer Frames, damit eine Stichprobe zählt (dunkle/ruhige Szenen fallen heraus)
+# Minimum share of determined frames for a sample to count (drops dark/still scenes)
 min_determined = 0.3
-# Anteil interlaced erkannter Frames, ab dem eine Quelle als interlaced gilt
+# Share of interlaced frames above which a source is interlaced
 interlace_threshold = 0.2
-# Anteil wiederholter Felder (nur bei 29.97 fps), ab dem eine Quelle als telecined gilt
+# Share of repeated fields (29.97 fps only) above which a source is telecined
 telecine_threshold = 0.25
-# Mindestanteil der dominanten Halbbildreihenfolge (TFF/BFF); darunter gelten
-# die Treffer als Fehlalarme: progressiv, aber als unsicher markiert
+# Minimum share of the dominant field order (TFF/BFF); below that the hits count
+# as false alarms: progressive, but marked as uncertain
 field_dominance = 0.8
 
 [naming]
-# Platzhalter: {title} {season} {index} {src}; Zahlen mit :02 auffüllen
+# Placeholders: {title} {season} {index} {src}; pad numbers with :02
 template = "{title} - S{season:02}E{index:02}"
-# Template im Film-Modus (F2 im Ziel-Screen), {title} ist dort der Titel der einzelnen Datei
+# Template in movie mode (F2 on the target screen), where {title} is the title of each file
 movie_template = "{title}/{title}"
-# \ : * ? " < > | durch - ersetzen (SMB/Windows-kompatibel)
+# \ : * ? " < > | are replaced by - (SMB/Windows compatible)
 windows_safe = true
 
 [notify]
-# Shell-Befehl (sh -c), der am Ende eines Auftrags ausgeführt wird. Leer = keine Benachrichtigung.
-# Testen mit: mkv2hevc --test-notify
+# Shell command (sh -c) run at the end of a job. Empty = no notification.
+# Test it with: mkv2hevc --test-notify
 #
-# Umgebungsvariablen für den Befehl:
+# Environment variables for the command:
 #   MKV2HEVC_EVENT    finished | item_failed
-#   MKV2HEVC_STATUS   ok | errors (finished) bzw. failed (item_failed)
-#   MKV2HEVC_TITLE    kurzer Betreff (nur ASCII, für Header geeignet)
-#   MKV2HEVC_SUMMARY  eine Zeile
-#   MKV2HEVC_BODY     mehrzeilig, inkl. Liste fehlgeschlagener/übersprungener Dateien
-#   MKV2HEVC_HOST, MKV2HEVC_JOB_ID, MKV2HEVC_TARGET_DIR, MKV2HEVC_RUNTIME (nur finished)
+#   MKV2HEVC_STATUS   ok | errors (finished) or failed (item_failed)
+#   MKV2HEVC_TITLE    short subject (ASCII only, safe for headers)
+#   MKV2HEVC_SUMMARY  a single line
+#   MKV2HEVC_BODY     multi-line, including the list of failed/skipped files
+#   MKV2HEVC_HOST, MKV2HEVC_JOB_ID, MKV2HEVC_TARGET_DIR, MKV2HEVC_RUNTIME (finished only)
 #   MKV2HEVC_TOTAL, MKV2HEVC_DONE, MKV2HEVC_FAILED, MKV2HEVC_SKIPPED
-#   nur item_failed: MKV2HEVC_FILE, MKV2HEVC_DEST, MKV2HEVC_MESSAGE, MKV2HEVC_LOG
+#   item_failed only: MKV2HEVC_FILE, MKV2HEVC_DEST, MKV2HEVC_MESSAGE, MKV2HEVC_LOG
 #
-# Beispiel ntfy (Push aufs Handy; Topic-Name wie ein Passwort wählen oder eigenen Server nutzen):
-# command = 'curl -fsS -m 20 -H "Title: $MKV2HEVC_TITLE" -H "Tags: $MKV2HEVC_STATUS" -d "$MKV2HEVC_BODY" https://ntfy.sh/MEIN-GEHEIMES-TOPIC'
+# Example ntfy (push to your phone; choose the topic name like a password or use your own server):
+# command = 'curl -fsS -m 20 -H "Title: $MKV2HEVC_TITLE" -H "Tags: $MKV2HEVC_STATUS" -d "$MKV2HEVC_BODY" https://ntfy.sh/MY-SECRET-TOPIC'
 #
-# Beispiel E-Mail über sendmail (z.B. msmtp oder postfix auf dem Server):
-# command = 'printf "To: %s\nSubject: %s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n" "ich@example.org" "$MKV2HEVC_TITLE" "$MKV2HEVC_BODY" | sendmail -t'
+# Example e-mail via sendmail (e.g. msmtp or postfix on the server):
+# command = 'printf "To: %s\nSubject: %s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n" "me@example.org" "$MKV2HEVC_TITLE" "$MKV2HEVC_BODY" | sendmail -t'
 #
-# Beispiel E-Mail über mail/mailx:
-# command = 'printf "%s\n" "$MKV2HEVC_BODY" | mail -s "$MKV2HEVC_TITLE" ich@example.org'
+# Example e-mail via mail/mailx:
+# command = 'printf "%s\n" "$MKV2HEVC_BODY" | mail -s "$MKV2HEVC_TITLE" me@example.org'
 command = ""
-# Den Befehl zusätzlich sofort ausführen, wenn eine einzelne Datei fehlschlägt
+# Also run the command immediately when a single file fails
 on_failure = true
-# Terminal-Glocke bei Fehler und am Ende (tmux markiert das Fenster in der Statuszeile)
+# Terminal bell on errors and at the end (tmux flags the window in the status line)
 bell = true
 
-# Basisprofil für progressive Quellen
+# Base profile for progressive sources
 [profiles.progressive]
 video_codec = "libx265"
 crf = 20.0
 preset = "slow"
 x265_params = ""
 video_filter = ""
-extra_args = ["-pix_fmt", "yuv420p"]   # 8 Bit 4:2:0; für 10 Bit "yuv420p10le"
+extra_args = ["-pix_fmt", "yuv420p"]   # 8 bit 4:2:0; for 10 bit use "yuv420p10le"
 
-# interlaced/telecined erben alle nicht gesetzten Felder von progressive.
-# {parity} wird durch die erkannte Halbbildreihenfolge (tff/bff) ersetzt.
+# interlaced/telecined inherit all unset fields from progressive.
+# {parity} is replaced by the detected field order (tff/bff).
 [profiles.interlaced]
 video_filter = "bwdif=mode=send_frame:parity={parity}:deint=all"
 

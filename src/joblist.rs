@@ -1,7 +1,7 @@
-//! Auftragsliste vor dem Start: Dateien und Staffel-Trenner in Reihenfolge.
+//! Job list before the start: files and season breaks in order.
 //!
-//! Nummerierung: Die erste Staffel beginnt bei `start_season` mit Folge
-//! `start_index`. Jeder Trenner erhöht die Staffel um 1 und setzt die Folge auf 1 zurück.
+//! Numbering: the first season starts at `start_season` with episode
+//! `start_index`. Every break increments the season and resets the episode to 1.
 
 use std::path::PathBuf;
 
@@ -20,12 +20,12 @@ impl JobEntry {
     }
 }
 
-/// Nur die Dateien, in Reihenfolge.
+/// Only the files, in order.
 pub fn files(entries: &[JobEntry]) -> Vec<PathBuf> {
     entries.iter().filter_map(|e| e.path().cloned()).collect()
 }
 
-/// (Staffel, Folge) für jede Datei, parallel zu [`files`].
+/// (season, episode) for every file, parallel to [`files`].
 pub fn numbers(entries: &[JobEntry], start_season: u32, start_index: u32) -> Vec<(u32, u32)> {
     let mut season = start_season;
     let mut index = start_index;
@@ -45,7 +45,7 @@ pub fn numbers(entries: &[JobEntry], start_season: u32, start_index: u32) -> Vec
     out
 }
 
-/// Staffelnummer, die nach dem Trenner an Position `pos` beginnt.
+/// Season that starts after the break at position `pos`.
 pub fn season_after_break(entries: &[JobEntry], pos: usize, start_season: u32) -> u32 {
     start_season
         + entries[..=pos.min(entries.len().saturating_sub(1))]
@@ -66,7 +66,7 @@ mod tests {
     fn numbering_with_breaks() {
         let e = vec![f("a"), f("b"), JobEntry::SeasonBreak, f("c"), f("d"), JobEntry::SeasonBreak, f("e")];
         assert_eq!(numbers(&e, 1, 1), vec![(1, 1), (1, 2), (2, 1), (2, 2), (3, 1)]);
-        // Startindex gilt nur für die erste Staffel
+        // the start index applies to the first season only
         assert_eq!(numbers(&e, 3, 7), vec![(3, 7), (3, 8), (4, 1), (4, 2), (5, 1)]);
         assert_eq!(files(&e).len(), 5);
         assert_eq!(season_after_break(&e, 2, 1), 2);

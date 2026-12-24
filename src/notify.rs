@@ -1,7 +1,7 @@
-//! Benachrichtigungen über einen frei konfigurierbaren Shell-Befehl.
+//! Notifications via a freely configurable shell command.
 //!
-//! Der Befehl aus `[notify] command` wird per `sh -c` ausgeführt und bekommt
-//! die Daten als Umgebungsvariablen `MKV2HEVC_*` (siehe [`Notification::env`]).
+//! The command from `[notify] command` runs via `sh -c` and receives the data
+//! as `MKV2HEVC_*` environment variables (see [`Notification::env`]).
 
 use std::process::Stdio;
 use std::time::Duration;
@@ -12,20 +12,20 @@ use crate::config::Notify;
 use crate::job::{ItemStatus, Job};
 use crate::probe::fmt_duration;
 
-/// Maximale Laufzeit des Benachrichtigungsbefehls.
+/// Maximum runtime of the notification command.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notification {
-    /// `finished` oder `item_failed`
+    /// `finished` or `item_failed`
     pub event: &'static str,
-    /// `ok`, `errors` oder `failed`
+    /// `ok`, `errors` or `failed`
     pub status: &'static str,
-    /// Kurzer Betreff, garantiert ASCII (für Mail-/HTTP-Header).
+    /// Short subject, guaranteed ASCII (for mail/HTTP headers).
     pub title: String,
-    /// Eine Zeile.
+    /// A single line.
     pub summary: String,
-    /// Mehrzeiliger Text inkl. Zusammenfassung.
+    /// Multi-line text including the summary.
     pub body: String,
     extra: Vec<(&'static str, String)>,
 }
@@ -66,17 +66,25 @@ fn common(job: &Job) -> Vec<(&'static str, String)> {
 }
 
 impl Notification {
-    /// Zusammenfassung am Ende eines Auftrags.
+    /// Summary at the end of a job.
     pub fn finished(job: &Job, elapsed: Duration) -> Self {
         let (done, failed, skipped) = counts(job);
         let host = hostname();
         let runtime = fmt_duration(elapsed.as_secs_f64());
-        let summary = format!(
-            "Auftrag {} auf {host}: {done} fertig, {failed} Fehler, {skipped} übersprungen (Laufzeit {runtime})",
-            job.id
+        let summary = tr!(
+            "notify.summary",
+            id = job.id,
+            host = host,
+            done = done,
+            failed = failed,
+            skipped = skipped,
+            runtime = runtime
         );
-        let mut body = format!("{summary}\nZiel: {}\n", job.target_dir.display());
-        for (status, heading) in [(ItemStatus::Failed, "Fehlgeschlagen"), (ItemStatus::Skipped, "Übersprungen")] {
+        let mut body = format!("{summary}\n{}\n", tr!("notify.target", path = job.target_dir.display()));
+        for (status, heading) in [
+            (ItemStatus::Failed, tr!("notify.heading_failed")),
+            (ItemStatus::Skipped, tr!("notify.heading_skipped")),
+        ] {
             let items: Vec<_> = job.items.iter().filter(|i| i.status == status).collect();
             if items.is_empty() {
                 continue;
@@ -87,39 +95,46 @@ impl Notification {
             }
         }
         let title = if failed > 0 {
-            format!("mkv2hevc@{host}: Auftrag mit {failed} Fehler(n) beendet")
+            tr!("notify.title_errors", failed = failed)
         } else {
-            format!("mkv2hevc@{host}: Auftrag fertig ({done} Dateien)")
+            tr!("notify.title_ok", done = done)
         };
         let mut extra = common(job);
         extra.push(("MKV2HEVC_RUNTIME", runtime));
         Self {
             event: "finished",
             status: if failed > 0 { "errors" } else { "ok" },
-            title: ascii(title),
+            title: ascii(format!("mkv2hevc@{host}: {title}")),
             summary,
             body,
             extra,
         }
     }
 
-    /// Sofortmeldung, wenn eine einzelne Datei fehlschlägt.
+    /// Immediate message when a single file fails.
     pub fn item_failed(job: &Job, idx: usize) -> Self {
         let item = &job.items[idx];
         let host = hostname();
         let pos = format!("{}/{}", idx + 1, job.items.len());
         let message = item.message.clone().unwrap_or_default();
-        let summary = format!("Fehler bei {} (Datei {pos}, Auftrag {} auf {host}): {message}", name(&item.src), job.id);
+        let summary = tr!(
+            "notify.item_summary",
+            file = name(&item.src),
+            pos = pos,
+            id = job.id,
+            host = host,
+            message = message
+        );
         let log = item.log.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         let remaining = job.items[idx + 1..].iter().filter(|i| i.status == ItemStatus::Pending).count();
         let body = format!(
-            "{summary}\nQuelle: {}\nZiel: {}\nLog: {log}\n\n{}\n",
-            item.src.display(),
-            item.dest.display(),
+            "{summary}\n{}\n{}\nLog: {log}\n\n{}\n",
+            tr!("notify.source", path = item.src.display()),
+            tr!("notify.target", path = item.dest.display()),
             if remaining > 0 {
-                format!("Der Batch läuft weiter, noch {remaining} Datei(en) offen.")
+                tr!("notify.remaining", count = remaining)
             } else {
-                "Das war die letzte Datei des Auftrags.".to_string()
+                tr!("notify.last_file")
             }
         );
         let mut extra = common(job);
@@ -132,14 +147,14 @@ impl Notification {
         Self {
             event: "item_failed",
             status: "failed",
-            title: ascii(format!("mkv2hevc@{host}: Fehler bei Datei {pos}")),
+            title: ascii(format!("mkv2hevc@{host}: {}", tr!("notify.title_item", pos = pos))),
             summary,
             body,
             extra,
         }
     }
 
-    /// Umgebungsvariablen für den Befehl.
+    /// Environment variables for the command.
     pub fn env(&self) -> Vec<(&'static str, String)> {
         let mut env = vec![
             ("MKV2HEVC_EVENT", self.event.to_string()),
@@ -153,7 +168,7 @@ impl Notification {
     }
 }
 
-/// Führt den konfigurierten Befehl aus. `Ok(false)`: kein Befehl konfiguriert.
+/// Runs the configured command. `Ok(false)`: no command configured.
 pub async fn send(cfg: &Notify, n: &Notification) -> Result<bool, String> {
     let command = cfg.command.trim();
     if command.is_empty() {
@@ -169,8 +184,8 @@ pub async fn send(cfg: &Notify, n: &Notification) -> Result<bool, String> {
         .kill_on_drop(true)
         .output();
     let out = match tokio::time::timeout(TIMEOUT, child).await {
-        Err(_) => return Err(format!("Zeitüberschreitung nach {} s", TIMEOUT.as_secs())),
-        Ok(Err(e)) => return Err(format!("sh nicht startbar: {e}")),
+        Err(_) => return Err(tr!("notify.timeout", secs = TIMEOUT.as_secs())),
+        Ok(Err(e)) => return Err(format!("{}: {e}", tr!("common.cannot_start", cmd = "sh"))),
         Ok(Ok(out)) => out,
     };
     if out.status.success() {
@@ -205,7 +220,7 @@ mod tests {
             "ffmpeg".into(),
             vec![
                 item("a", ItemStatus::Done, None),
-                item("bär", ItemStatus::Failed, Some("ffmpeg exit status: 1: kaputt")),
+                item("bär", ItemStatus::Failed, Some("ffmpeg exit status: 1: broken")),
                 item("c", ItemStatus::Pending, None),
             ],
         )
@@ -216,10 +231,10 @@ mod tests {
         let n = Notification::finished(&job(), Duration::from_secs(3723));
         assert_eq!(n.status, "errors");
         assert!(n.title.is_ascii());
-        assert!(n.title.contains("1 Fehler"));
-        assert!(n.summary.contains("1 fertig, 1 Fehler, 0 übersprungen (Laufzeit 1:02:03)"));
+        assert!(n.title.contains("1 error"));
+        assert!(n.summary.contains("1 done, 1 failed, 0 skipped (runtime 1:02:03)"));
         assert!(!n.summary.contains('\n'));
-        assert!(n.body.contains("Fehlgeschlagen:\n- bär.mkv: ffmpeg exit status: 1: kaputt"));
+        assert!(n.body.contains("Failed:\n- bär.mkv: ffmpeg exit status: 1: broken"));
         let env = n.env();
         assert!(env.contains(&("MKV2HEVC_FAILED", "1".into())));
         assert!(env.contains(&("MKV2HEVC_TOTAL", "3".into())));
@@ -229,9 +244,9 @@ mod tests {
     fn item_failed_notification() {
         let n = Notification::item_failed(&job(), 1);
         assert_eq!((n.event, n.status), ("item_failed", "failed"));
-        assert!(n.title.ends_with("Fehler bei Datei 2/3"));
-        assert!(n.summary.starts_with("Fehler bei bär.mkv (Datei 2/3"));
-        assert!(n.body.contains("noch 1 Datei(en) offen"));
+        assert!(n.title.ends_with("Error in file 2/3"));
+        assert!(n.summary.starts_with("Error in bär.mkv (file 2/3"));
+        assert!(n.body.contains("1 file(s) remaining"));
         assert!(n.env().contains(&("MKV2HEVC_LOG", "/logs/bär.log".into())));
     }
 
@@ -243,7 +258,7 @@ mod tests {
 
         let cmd = format!("printf '%s|%s' \"$MKV2HEVC_EVENT\" \"$MKV2HEVC_MESSAGE\" > '{}'", out.display());
         assert_eq!(send(&cfg(cmd), &n).await, Ok(true));
-        assert_eq!(std::fs::read_to_string(&out).unwrap(), "item_failed|ffmpeg exit status: 1: kaputt");
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "item_failed|ffmpeg exit status: 1: broken");
         std::fs::remove_file(&out).unwrap();
 
         assert_eq!(send(&cfg("  ".into()), &n).await, Ok(false));

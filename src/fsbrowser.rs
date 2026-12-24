@@ -1,4 +1,4 @@
-//! Modell eines einfachen Dateibrowsers (ein Verzeichnis, Auswahl per ListState).
+//! Model of a simple file browser (one directory, selection via ListState).
 
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,7 @@ pub struct FileBrowser {
     pub state: ListState,
     pub dirs_only: bool,
     pub show_hidden: bool,
-    /// Auch Nicht-MKV-Dateien anzeigen.
+    /// Show non-MKV files as well.
     pub show_all: bool,
     pub error: Option<String>,
 }
@@ -63,7 +63,7 @@ impl FileBrowser {
                         return None;
                     }
                     let path = e.path();
-                    // Symlinks auflösen
+                    // Resolve symlinks
                     let is_dir = std::fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
                     let mkv = !is_dir && is_mkv(&path);
                     if !is_dir && (self.dirs_only || (!mkv && !self.show_all)) {
@@ -85,7 +85,7 @@ impl FileBrowser {
         self.entries.extend(items);
         let idx = prev
             .and_then(|n| self.entries.iter().position(|e| e.name == n))
-            // ohne vorherige Auswahl den ersten echten Eintrag statt ".." markieren
+            // without a previous selection, pick the first real entry instead of ".."
             .unwrap_or(usize::from(self.entries.len() > 1 && self.entries[0].name == ".."));
         self.state.select((!self.entries.is_empty()).then_some(idx));
     }
@@ -115,7 +115,7 @@ impl FileBrowser {
         self.reload();
     }
 
-    /// In das markierte Verzeichnis wechseln. Gibt false zurück, wenn es keins ist.
+    /// Enters the selected directory. Returns false if it is not one.
     pub fn enter(&mut self) -> bool {
         match self.selected() {
             Some(e) if e.name == ".." => {
@@ -148,7 +148,7 @@ impl FileBrowser {
         }
     }
 
-    /// Alle MKVs im aktuellen Verzeichnis, natürlich sortiert.
+    /// All MKVs in the current directory, in natural order.
     pub fn mkv_files(&self) -> Vec<PathBuf> {
         self.entries
             .iter()

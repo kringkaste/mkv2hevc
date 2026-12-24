@@ -1,143 +1,150 @@
 # mkv2hevc
 
-TUI (Rust + ratatui) zum Konvertieren von MakeMKV-DVD-Rips nach H.265 im Batch.
+[Deutsch](README.de.md)
 
-- Dateisystem durchsuchen und MKVs **in der gewünschten Reihenfolge** zu einem Auftrag zusammenstellen
-- Scan-Typ jeder Datei per **idet-Stichproben** erkennen (progressiv / interlaced TFF/BFF / telecined) und manuell übersteuern
-- Pro Scan-Typ ein **Encoding-Profil** (TOML, in der TUI editierbar): z.B. Deinterlacing mit `bwdif` oder Inverse Telecine mit `fieldmatch,decimate`
-- Zielverzeichnis und **Benennungs-Template** mit Live-Vorschau und Konfliktanzeige
-- Sequenzieller Batch mit Fortschritt, fps, Speed, ETA und ffmpeg-Log
-- Video → H.265, **alle Audio- und Untertitelspuren, Kapitel und Anhänge werden kopiert**
-- Ausgabe zuerst als `.part`, Umbenennung erst bei Erfolg; vorhandene Ziele werden übersprungen
-- Auftragsstatus wird gesichert → abgebrochene Batches lassen sich beim nächsten Start fortsetzen
+TUI (Rust + ratatui) for batch-converting MakeMKV DVD rips to H.265.
 
-## Entwicklung (NixOS)
+- Browse the file system and collect MKVs into a job **in the order you want**
+- Detect the scan type of every file with **idet samples** (progressive / interlaced TFF/BFF / telecined) and override it by hand
+- One **encoding profile** per scan type (TOML, editable in the TUI), e.g. deinterlacing with `bwdif` or inverse telecine with `fieldmatch,decimate`
+- Target directory and **naming template** with live preview and conflict check
+- Sequential batch with progress, fps, speed, ETA and ffmpeg log
+- Video → H.265, **all audio and subtitle tracks, chapters and attachments are copied**
+- Output goes to a `.part` file first and is renamed on success; existing targets are skipped
+- The job state is saved, so an aborted batch can be resumed on the next start
+- User interface in English and German
+
+## Development (NixOS)
 
 ```sh
 nix-shell                 # rustc, cargo, clippy, rust-analyzer, ffmpeg-full, tmux
 cargo test
-cargo run -- /pfad/zu/den/rips
+cargo run -- /path/to/the/rips
 ```
 
-## Nix-Paket
+## Nix package
 
-`package.nix` baut das Programm, führt die Tests aus und bindet das passende `ffmpeg` aus nixpkgs fest ein.
+`package.nix` builds the program, runs the tests and bundles the matching `ffmpeg` from nixpkgs.
 
 ```sh
-nix-build && ./result/bin/mkv2hevc      # lokal bauen und starten
+nix-build && ./result/bin/mkv2hevc      # build and run locally
 ```
 
-Auf einem NixOS-Server in der `configuration.nix`:
+On a NixOS server, in `configuration.nix`:
 
 ```nix
 environment.systemPackages = [
-  (pkgs.callPackage /pfad/zu/mkv2hevc/package.nix { })
+  (pkgs.callPackage /path/to/mkv2hevc/package.nix { })
 ];
 ```
 
-## Statisches Binary (für Rechner ohne Nix)
+## Static binary (for machines without Nix)
 
 ```sh
 nix-shell --run ./scripts/build-static.sh   # → dist/mkv2hevc (static-pie, glibc crt-static)
 scp dist/mkv2hevc server:~/bin/
 ```
 
-Läuft ohne Nix-Store-Abhängigkeiten auf jedem x86_64-Linux. Auf dem Server müssen `ffmpeg`/`ffprobe`
-(mit libx265) im `PATH` liegen, z.B. per `nix-shell -p ffmpeg-full` oder `environment.systemPackages`.
-`HOME` muss gesetzt sein (bei SSH/tmux immer der Fall).
+Runs on any x86_64 Linux without Nix store dependencies. `ffmpeg`/`ffprobe` (with libx265) must be in the `PATH`,
+and `HOME` must be set (always the case with SSH/tmux).
 
-## Betrieb auf dem Archivserver
+## Running on a server
 
 ```sh
-tmux new -s hevc mkv2hevc /srv/archiv/makemkv
+tmux new -s hevc mkv2hevc /srv/archive/makemkv
 ```
 
-In tmux/screen starten, damit der Batch einen SSH-Abbruch übersteht (`Ctrl+B d` zum Abhängen,
-`tmux attach -t hevc` zum Zurückkehren). Das Nix-Paket bringt ffmpeg mit; beim statischen Binary müssen
-ffmpeg und ffprobe (mit libx265) im `PATH` liegen oder in der Config unter `[tools]` eingetragen sein.
+Start it inside tmux/screen so the batch survives an SSH disconnect (`Ctrl+B d` to detach, `tmux attach -t hevc` to
+return). The Nix package bundles ffmpeg; for the static binary, ffmpeg and ffprobe (with libx265) must be in the `PATH`
+or be configured under `[tools]`.
 
-## Ablauf und Tasten
+## Workflow and keys
 
-| Screen | Tasten |
+| Screen | Keys |
 |---|---|
-| **1 Auswahl** | `←/→` Verzeichnis, `Space` Datei anhängen, `a` alle MKVs des Verzeichnisses, `g` gehe zu Pfad, `f` auch andere Dateien zeigen, `.` versteckte, `s` Staffel-Trenner anhängen, `Tab` Auftragsliste: `K/J` bzw. `Shift+↑/↓` verschieben (auch Trenner), `s` Trenner nach dem markierten Eintrag, `d` entfernen, `D` leeren · `n` weiter |
-| **2 Analyse** | `t` Typ der Datei wechseln (auto → progressiv → TFF → BFF → telecined), `T` Typ auf alle übertragen, `r` neu analysieren · `n` weiter. Ein `?` hinter dem erkannten Typ heißt: nicht eindeutig, `≠` heißt: weicht vom übrigen Verzeichnis ab – bitte prüfen. |
-| **3 Ziel** | `↑/↓/Tab` Feld, `Enter` auf Zielverzeichnis öffnet Verzeichnisauswahl (`Space` markiertes / `s` aktuelles wählen, `c` neues Verzeichnis), `F2` oder `Ctrl+F` wechselt zwischen Serien- und Film-Modus · `F10` oder `Ctrl+G` Start |
-| **Profile** | `p` (bzw. `Ctrl+P` im Ziel-Screen): `Enter` Wert bearbeiten, `a` Wert für alle Profile, `Ctrl+S` in Config speichern |
-| **4 Lauf** | `s` aktuelle Datei überspringen, `q`/`Esc` Batch abbrechen, `Ctrl+C` abbrechen und beenden |
+| **1 Select** | `←/→` directory, `Space` add file, `a` all MKVs of the directory, `g` go to path, `f` show other files too, `.` hidden files, `s` add season break, `Tab` job list: `K/J` or `Shift+↑/↓` move (breaks too), `s` break after the selected entry, `d` remove, `D` clear · `n` next |
+| **2 Analyze** | `t` cycle the type of the file (auto → progressive → TFF → BFF → telecined), `T` apply the type to all, `r` analyze again · `n` next. `?` after the detected type means ambiguous, `≠` means different from the rest of the directory – please check. |
+| **3 Target** | `↑/↓/Tab` field, `Enter` on the target directory opens the directory picker (`Space` choose selected / `s` choose current, `c` new directory), `F2` or `Ctrl+F` switches between series and movie mode · `F10` or `Ctrl+G` start |
+| **Profiles** | `p` (or `Ctrl+P` on the target screen): `Enter` edit value, `a` value for all profiles, `Ctrl+S` save to the config |
+| **4 Run** | `s` skip the current file, `q`/`Esc` abort the batch, `Ctrl+C` abort and quit |
 
-## Benennung
+## Naming
 
-Template-Platzhalter: `{title}`, `{season}`, `{index}` (Folge), `{src}` (Quelldateiname ohne Endung).
-Zahlen mit `:02` auf zwei Stellen auffüllen. `.mkv` wird angehängt.
+Template placeholders: `{title}`, `{season}`, `{index}` (episode), `{src}` (source file name without extension).
+Pad numbers to two digits with `:02`. `.mkv` is appended.
 
-**Mehrere Staffeln in einem Auftrag:** Zwischen die Dateien Staffel-Trenner (`s`) setzen. Die erste Staffel
-beginnt bei *Start-Staffel*/*Start-Folge*, jeder Trenner erhöht die Staffel um 1 und beginnt wieder bei Folge 1.
-Beispiel mit Start-Staffel 1, Start-Folge 7: `S01E07, S01E08 | S02E01, S02E02 | S03E01 …`
+`{title} - S{season:02}E{index:02}` → `Series - S01E05.mkv`
 
-`{title} - S{season:02}E{index:02}` → `Serie - S01E05.mkv`
+**Several seasons in one job:** put season breaks (`s`) between the files. The first season starts at *First season* /
+*First episode*, every break increments the season and restarts at episode 1.
+Example with first season 1 and first episode 7: `S01E07, S01E08 | S02E01, S02E02 | S03E01 …`
 
-**Unterverzeichnisse:** Ein `/` im Template legt Unterverzeichnisse im Zielverzeichnis an (werden automatisch erzeugt).
-`/` innerhalb von Werten (z.B. Titel „AC/DC“) wird dagegen ersetzt; leere Pfadteile und `..` sind nicht erlaubt.
+**Subdirectories:** a `/` in the template creates subdirectories in the target directory. A `/` inside values (e.g. the
+title "AC/DC") is replaced instead; empty path components and `..` are not allowed.
 
-`Season {season:02}/{title} - S{season:02}E{index:02}` → `Season 01/Serie - S01E05.mkv`
+`Season {season:02}/{title} - S{season:02}E{index:02}` → `Season 01/Series - S01E05.mkv`
 
-Platzhalter wirken nur im Template. Stehen sie im Zielverzeichnis, zeigt die App einen Hinweis und startet nicht.
+Placeholders only work in the template. If the target directory contains one, the app shows a message and does not start.
 
-**Film-Modus:** `F2` (oder `Ctrl+F`) im Ziel-Screen. Statt Staffel und Folge hat jede Datei einen eigenen Titel: in der
-Liste markieren, `Enter`, Titel eingeben (leer = wieder der Vorschlag). Vorgeschlagen wird der Dateiname bzw. bei
-MakeMKV-Kürzeln wie `A1_t00` der Verzeichnisname. Staffel-Trenner werden ignoriert. Vorgabe für das Template ist
-`movie_template = "{title}/{title}"` in `[naming]` → `Der Clou (1973)/Der Clou (1973).mkv`
+**Movie mode:** `F2` (or `Ctrl+F`) on the target screen. Every file has its own title instead of season and episode:
+select it in the list, press `Enter` and type the title (empty = back to the suggestion). The suggestion is the file
+name or, for MakeMKV codes like `A1_t00`, the directory name. Season breaks are ignored. The default template is
+`movie_template = "{title}/{title}"` in `[naming]` → `The Sting (1973)/The Sting (1973).mkv`
 
-## Benachrichtigung
+## Notifications
 
-In `[notify]` der Config lässt sich ein Shell-Befehl hinterlegen, der ausgeführt wird,
+`[notify]` in the config takes a shell command that runs
 
-- wenn der Auftrag durchgelaufen ist (Zusammenfassung), und
-- sofort, wenn eine einzelne Datei fehlschlägt (`on_failure = true`, abschaltbar).
+- when the job has finished (summary), and
+- immediately when a single file fails (`on_failure = true`, can be turned off).
 
-Bei manuellem Abbruch gibt es keine Meldung. Die Daten stehen als Umgebungsvariablen `MKV2HEVC_*` bereit
-(Liste in `config.example.toml`), u.a. `MKV2HEVC_TITLE` (Betreff, nur ASCII) und `MKV2HEVC_BODY` (Text).
+A manual abort sends nothing. The data is passed as `MKV2HEVC_*` environment variables (listed in
+`config.example.toml`), e.g. `MKV2HEVC_TITLE` (subject, ASCII only) and `MKV2HEVC_BODY` (text).
 
 ```toml
 [notify]
-# ntfy – Push aufs Handy
-command = 'curl -fsS -m 20 -H "Title: $MKV2HEVC_TITLE" -H "Tags: $MKV2HEVC_STATUS" -d "$MKV2HEVC_BODY" https://ntfy.sh/MEIN-GEHEIMES-TOPIC'
-# oder E-Mail über sendmail (msmtp, postfix …)
-# command = 'printf "To: %s\nSubject: %s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n" "ich@example.org" "$MKV2HEVC_TITLE" "$MKV2HEVC_BODY" | sendmail -t'
+# ntfy – push to your phone
+command = 'curl -fsS -m 20 -H "Title: $MKV2HEVC_TITLE" -H "Tags: $MKV2HEVC_STATUS" -d "$MKV2HEVC_BODY" https://ntfy.sh/MY-SECRET-TOPIC'
+# or e-mail via sendmail (msmtp, postfix …)
+# command = 'printf "To: %s\nSubject: %s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n" "me@example.org" "$MKV2HEVC_TITLE" "$MKV2HEVC_BODY" | sendmail -t'
 on_failure = true
 bell = true
 ```
 
-Einrichtung prüfen: `mkv2hevc --test-notify` sendet je eine Beispielmeldung für „Datei fehlgeschlagen“ und
-„Auftrag beendet“ und zeigt Fehler des Befehls an. Der Befehl darf höchstens 30 Sekunden laufen; schlägt er fehl,
-steht das im Log-Fenster, der Auftrag selbst ist davon nicht betroffen.
+Check the setup with `mkv2hevc --test-notify`: it sends one sample each for "file failed" and "job finished" and shows
+errors of the command. The command may run for at most 30 seconds; if it fails, the log panel says so and the job itself
+is not affected.
 
-`bell = true` sendet zusätzlich die Terminal-Glocke: tmux markiert das Fenster in der Statuszeile.
+`bell = true` also rings the terminal bell: tmux flags the window in the status line.
 
-## Dateien
+## Language
 
-| Pfad | Inhalt |
+The user interface is available in English and German. It follows the system locale (`LC_ALL`, `LC_MESSAGES`, `LANG`);
+set `language = "en"` or `"de"` at the top of `config.toml` (before the first `[section]`) to override it.
+The texts live in `locales/*.toml` and are embedded in the program.
+
+## Files
+
+| Path | Content |
 |---|---|
-| `~/.config/mkv2hevc/config.toml` | Konfiguration (siehe `config.example.toml`) |
-| `~/.local/state/mkv2hevc/jobs/*.json` | Aufträge inkl. Status (für Fortsetzen) |
-| `~/.local/state/mkv2hevc/logs/<auftrag>/NNN-<datei>.log` | ffmpeg-Ausgabe je Datei inkl. Aufruf |
+| `~/.config/mkv2hevc/config.toml` | configuration (see `config.example.toml`) |
+| `~/.local/state/mkv2hevc/jobs/*.json` | jobs including their state (for resuming) |
+| `~/.local/state/mkv2hevc/logs/<job>/NNN-<file>.log` | ffmpeg output per file including the command line |
 
-## Scan-Typ-Erkennung
+## Scan type detection
 
-1. `ffmpeg -vf idet` prüft **5 Stichproben zu je 400 Frames**, verteilt bei 10, 30, 50, 70 und 90 % der Laufzeit
-   (kurze Dateien: eine zusammenhängende Stichprobe). Stellen mit weniger als 30 % auswertbaren Frames
-   (dunkle oder ruhige Szenen) zählen nicht mit.
-2. Bei ~29,97 fps und > 25 % wiederholten Feldern → **telecined** (3:2-Pulldown, Profil `telecined`).
-3. Bei > 20 % interlaced Frames mit klar dominanter Halbbildreihenfolge (≥ 80 % TFF oder BFF) → **interlaced**.
-4. Sonst → **progressiv**.
+1. `ffmpeg -vf idet` checks **5 samples of 400 frames each** at 10, 30, 50, 70 and 90 % of the runtime (short files: one
+   contiguous sample). Positions with less than 30 % determined frames (dark or still scenes) do not count.
+2. ~29.97 fps and > 25 % repeated fields → **telecined** (3:2 pulldown, profile `telecined`).
+3. > 20 % interlaced frames with a clearly dominant field order (≥ 80 % TFF or BFF) → **interlaced**.
+4. Otherwise → **progressive**.
 
-ffprobe `field_order` bestimmt den Typ nur, wenn idet fehlschlägt – progressive PAL-DVDs sind oft als „top first“ markiert.
+ffprobe `field_order` only decides the type if idet fails – progressive PAL DVDs are often flagged "top first".
 
-- `?` = unsicher: Stichproben widersprechen sich (gemischtes Material), zu wenige sind auswertbar oder die
-  Halbbildreihenfolge ist nicht eindeutig. Die Details zeigen den Grund und das Ergebnis jeder Stichprobe.
-  Ausnahme: Weicht nur eine Stichprobe ab, sind dort weniger als 50 % der Frames betroffen und widerspricht ihre
-  Halbbildreihenfolge `field_order`, gilt das als Fehlalarm. Das `?` entfällt, die Details erwähnen es.
-- `≠` = der Typ weicht von der Mehrheit der Dateien im selben Verzeichnis ab (ab 3 Dateien).
+- `?` = uncertain: the samples contradict each other (mixed material), too few are usable, or the field order is
+  ambiguous. The details show the reason and the result of every sample.
+  Exception: if only one sample differs, less than 50 % of its frames are affected and its field order contradicts
+  `field_order`, it counts as a false alarm. The `?` is dropped and the details mention it.
+- `≠` = the type differs from the majority of the files in the same directory (from 3 files on).
 
-Alle Schwellwerte stehen in `[analysis]` der Config.
+All thresholds are in `[analysis]` in the config.

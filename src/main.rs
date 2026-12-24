@@ -1,7 +1,17 @@
+rust_i18n::i18n!("locales", fallback = "en");
+
+/// Translated text as `String`. The keys live in `locales/*.toml`.
+macro_rules! tr {
+    ($($args:tt)*) => {
+        rust_i18n::t!($($args)*).into_owned()
+    };
+}
+
 mod app;
 mod config;
 mod encode;
 mod fsbrowser;
+mod i18n;
 mod job;
 mod joblist;
 mod naming;
@@ -23,17 +33,7 @@ use tokio::sync::mpsc;
 use app::{App, AppEvent, Dirs};
 use config::Config;
 
-const USAGE: &str = "\
-mkv2hevc – DVD-MKVs (MakeMKV) im Batch nach H.265 konvertieren
-
-Aufruf: mkv2hevc [STARTVERZEICHNIS]
-        mkv2hevc --test-notify    Benachrichtigungsbefehl aus der Config mit Beispieldaten testen
-
-Konfiguration: ~/.config/mkv2hevc/config.toml (wird beim ersten Start angelegt)
-Aufträge/Logs: ~/.local/state/mkv2hevc/
-Tipp: in tmux/screen starten, damit der Batch einen SSH-Abbruch übersteht.";
-
-/// Prüft, ob ein Werkzeug aufrufbar ist.
+/// Checks whether a tool can be run.
 fn check_tool(cmd: &str) -> Result<()> {
     let ok = std::process::Command::new(cmd)
         .arg("-version")
@@ -43,19 +43,21 @@ fn check_tool(cmd: &str) -> Result<()> {
         .map(|s| s.success())
         .unwrap_or(false);
     if !ok {
-        bail!("'{cmd}' ist nicht aufrufbar (PATH oder [tools] in der Config prüfen)");
+        bail!("{}", tr!("cli.tool_missing", cmd = cmd));
     }
     Ok(())
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // System language first, so errors before the config is loaded are translated too
+    i18n::init(i18n::Language::Auto);
     let mut start_dir: Option<PathBuf> = None;
     let mut test_notify = false;
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "-h" | "--help" => {
-                println!("{USAGE}");
+                println!("{}", tr!("cli.usage"));
                 return Ok(());
             }
             "-V" | "--version" => {
@@ -63,13 +65,14 @@ async fn main() -> Result<()> {
                 return Ok(());
             }
             "--test-notify" => test_notify = true,
-            a if a.starts_with('-') => bail!("unbekannte Option {a}\n\n{USAGE}"),
+            a if a.starts_with('-') => bail!("{}\n\n{}", tr!("cli.unknown_option", arg = a), tr!("cli.usage")),
             a => start_dir = Some(PathBuf::from(a)),
         }
     }
 
     let dirs = Dirs::new()?;
     let cfg = Config::load_or_create(&dirs.config)?;
+    i18n::init(cfg.language);
     if test_notify {
         return run_test_notify(&cfg, &dirs).await;
     }
@@ -81,7 +84,7 @@ async fn main() -> Result<()> {
         .map(Ok)
         .unwrap_or_else(std::env::current_dir)?;
     let start_dir = std::fs::canonicalize(&start_dir)
-        .with_context(|| format!("Startverzeichnis {} nicht gefunden", start_dir.display()))?;
+        .with_context(|| tr!("cli.start_dir_missing", dir = start_dir.display()))?;
 
     let (tx, rx) = mpsc::unbounded_channel();
     let mut app = App::new(cfg, dirs, start_dir, tx);
@@ -92,17 +95,17 @@ async fn main() -> Result<()> {
     result
 }
 
-/// Sendet je eine Beispielmeldung für "Datei fehlgeschlagen" und "Auftrag beendet".
+/// Sends one sample notification each for "file failed" and "job finished".
 async fn run_test_notify(cfg: &Config, dirs: &Dirs) -> Result<()> {
     use job::{ItemStatus, Job, JobItem};
     use notify::Notification;
 
     if cfg.notify.command.trim().is_empty() {
-        bail!("Kein Befehl konfiguriert: [notify] command in {} setzen", dirs.config.display());
+        bail!("{}", tr!("cli.no_command", path = dirs.config.display()));
     }
     let item = |n: u32, status, message: Option<&str>| JobItem {
-        src: format!("/quelle/title_t{n:02}.mkv").into(),
-        dest: format!("/ziel/Season 01/Testserie - S01E{n:02}.mkv").into(),
+        src: format!("/source/title_t{n:02}.mkv").into(),
+        dest: format!("/target/Season 01/Test Series - S01E{n:02}.mkv").into(),
         scan: scan::ScanType::Progressive,
         duration: Some(2700.0),
         status,
@@ -110,16 +113,16 @@ async fn run_test_notify(cfg: &Config, dirs: &Dirs) -> Result<()> {
         log: Some(dirs.logs.join(format!("test/{n:03}-title_t{n:02}.log"))),
     };
     let job = Job::new(
-        "/ziel".into(),
+        "/target".into(),
         cfg.profiles.clone(),
         cfg.tools.ffmpeg.clone(),
         vec![
             item(1, ItemStatus::Done, None),
-            item(2, ItemStatus::Failed, Some("ffmpeg exit status: 1: (Testmeldung, kein echter Fehler)")),
+            item(2, ItemStatus::Failed, Some(&format!("ffmpeg exit status: 1: {}", tr!("cli.test_message")))),
             item(3, ItemStatus::Done, None),
         ],
     );
-    println!("Befehl: {}\n", cfg.notify.command.trim());
+    println!("{}\n", tr!("cli.command", cmd = cfg.notify.command.trim()));
     let tests = [
         Notification::item_failed(&job, 1),
         Notification::finished(&job, Duration::from_secs(2 * 3600 + 14 * 60 + 5)),
@@ -128,15 +131,15 @@ async fn run_test_notify(cfg: &Config, dirs: &Dirs) -> Result<()> {
     for n in tests {
         println!("[{}] {}", n.event, n.title);
         match notify::send(&cfg.notify, &n).await {
-            Ok(_) => println!("  -> gesendet"),
+            Ok(_) => println!("  -> {}", tr!("cli.sent")),
             Err(e) => {
                 failed = true;
-                println!("  -> FEHLER: {e}");
+                println!("  -> {}", tr!("cli.error", error = e));
             }
         }
     }
     if failed {
-        bail!("Benachrichtigung fehlgeschlagen");
+        bail!("{}", tr!("cli.notify_failed"));
     }
     Ok(())
 }
@@ -158,7 +161,7 @@ async fn run(terminal: &mut DefaultTerminal, app: &mut App, mut rx: mpsc::Unboun
             },
             Some(ev) = rx.recv() => {
                 app.on_app_event(ev);
-                // Fortschritts-Events bündeln, damit nicht pro Zeile gezeichnet wird
+                // Batch progress events instead of redrawing for every line
                 while let Ok(ev) = rx.try_recv() {
                     app.on_app_event(ev);
                 }

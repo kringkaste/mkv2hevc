@@ -1,4 +1,4 @@
-//! Zeichnen: Rahmen (Kopf/Fuß), Screens, Dialoge.
+//! Drawing: frame (header/footer), screens, dialogs.
 
 pub mod analyze;
 pub mod browser;
@@ -43,10 +43,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
 fn draw_header(f: &mut Frame, area: Rect, app: &App) {
     let steps = [
-        (Screen::Browser, "1 Auswahl"),
-        (Screen::Analyze, "2 Analyse"),
-        (Screen::Target, "3 Ziel"),
-        (Screen::Run, "4 Lauf"),
+        (Screen::Browser, tr!("header.select")),
+        (Screen::Analyze, tr!("header.analyze")),
+        (Screen::Target, tr!("header.target")),
+        (Screen::Run, tr!("header.run")),
     ];
     let mut spans = vec![Span::styled(" mkv2hevc ", Style::default().bg(Color::Magenta).fg(Color::Black).bold()), Span::raw("  ")];
     for (i, (s, label)) in steps.iter().enumerate() {
@@ -59,16 +59,16 @@ fn draw_header(f: &mut Frame, area: Rect, app: &App) {
         } else {
             Style::default().fg(Color::Gray)
         };
-        spans.push(Span::styled(*label, style));
+        spans.push(Span::styled(label.clone(), style));
     }
     if app.screen == Screen::Settings {
-        spans.push(Span::styled("  [Profile]", Style::default().fg(Color::Yellow).bold()));
+        spans.push(Span::styled(format!("  [{}]", tr!("common.profiles")), Style::default().fg(Color::Yellow).bold()));
     }
     if let Some(run) = &app.run
         && app.screen != Screen::Run
         && run.finished.is_none()
     {
-        spans.push(Span::styled("  ● Batch läuft", Style::default().fg(Color::Green)));
+        spans.push(Span::styled(format!("  ● {}", tr!("header.batch_running")), Style::default().fg(Color::Green)));
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -93,7 +93,7 @@ fn draw_dialog(f: &mut Frame, app: &App) {
         Dialog::Confirm { title, text, .. } => {
             let r = centered(area, 90, dialog_height(text, 88));
             f.render_widget(Clear, r);
-            let t = Text::from(format!("{text}\n\n[j] Ja   [n] Nein"));
+            let t = Text::from(format!("{text}\n\n{}", tr!("dialog.confirm")));
             f.render_widget(Paragraph::new(t).wrap(Wrap { trim: false }).block(dialog_block(title)), r);
         }
         Dialog::Input { title, input, .. } => {
@@ -105,29 +105,28 @@ fn draw_dialog(f: &mut Frame, app: &App) {
             let [field, help] = Layout::vertical([Constraint::Length(1), Constraint::Length(2)]).areas(inner);
             input.render(f, field, true);
             f.render_widget(
-                Paragraph::new(vec![Line::raw(""), Line::from("[Enter] übernehmen  [Esc] abbrechen").fg(Color::DarkGray)]),
+                Paragraph::new(vec![Line::raw(""), Line::from(tr!("dialog.input")).fg(Color::DarkGray)]),
                 help,
             );
         }
         Dialog::Resume { job, .. } => {
             let done = job.items.iter().filter(|i| i.status == ItemStatus::Done).count();
-            let text = format!(
-                "Unvollständiger Auftrag vom {}\nZiel: {}\n{} Dateien, {} fertig, {} offen\n\n\
-                 [j] fortsetzen   [n] später   [v] verwerfen",
-                job.created.format("%d.%m.%Y %H:%M"),
-                job.target_dir.display(),
-                job.items.len(),
-                done,
-                job.open_count()
+            let text = tr!(
+                "dialog.resume_text",
+                date = job.created.format(&tr!("dialog.date_format")),
+                target = job.target_dir.display(),
+                total = job.items.len(),
+                done = done,
+                open = job.open_count()
             );
             let r = centered(area, 90, 11);
             f.render_widget(Clear, r);
-            f.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }).block(dialog_block("Fortsetzen?")), r);
+            f.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }).block(dialog_block(&tr!("dialog.resume"))), r);
         }
     }
 }
 
-/// Höhe eines Dialogs inkl. Zeilenumbrüchen, Rahmen und Tastenzeile.
+/// Dialog height including line wraps, border and key line.
 fn dialog_height(text: &str, width: usize) -> u16 {
     let lines: usize = text.lines().map(|l| l.chars().count().max(1).div_ceil(width)).sum();
     lines as u16 + 4

@@ -1,4 +1,4 @@
-//! Kleine UI-Bausteine: einzeiliges Eingabefeld, Hilfsfunktionen fürs Layout.
+//! Small UI building blocks: single-line input and layout helpers.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
@@ -10,7 +10,7 @@ use ratatui::widgets::Paragraph;
 #[derive(Debug, Clone, Default)]
 pub struct TextInput {
     pub value: String,
-    /// Cursor als Zeichenindex.
+    /// Cursor as a character index.
     cursor: usize,
 }
 
@@ -33,7 +33,7 @@ impl TextInput {
             .unwrap_or(self.value.len())
     }
 
-    /// Verarbeitet Editiertasten. Gibt true zurück, wenn die Taste verbraucht wurde.
+    /// Handles editing keys. Returns true if the key was consumed.
     pub fn handle(&mut self, key: &KeyEvent) -> bool {
         let len = self.value.chars().count();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -70,7 +70,7 @@ impl TextInput {
         true
     }
 
-    /// Zeichnet den Wert in eine Zeile; bei Fokus wird der Cursor gesetzt.
+    /// Draws the value on one line and places the cursor when focused.
     pub fn render(&self, f: &mut Frame, area: Rect, focused: bool) {
         let width = area.width.saturating_sub(1) as usize;
         let skip = self.cursor.saturating_sub(width);
@@ -93,7 +93,7 @@ pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
     Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h)
 }
 
-/// Fußzeile aus (Taste, Beschreibung)-Paaren.
+/// Footer line made of (key, description) pairs.
 pub fn hints(pairs: &[(&str, &str)]) -> Line<'static> {
     let mut spans = Vec::new();
     for (i, (k, d)) in pairs.iter().enumerate() {

@@ -1,4 +1,4 @@
-//! ffprobe-Aufruf und Auswertung der JSON-Ausgabe.
+//! Runs ffprobe and parses its JSON output.
 
 use std::path::Path;
 
@@ -26,7 +26,7 @@ pub struct VideoInfo {
 }
 
 impl VideoInfo {
-    /// Bildrate als Zahl (aus "30000/1001").
+    /// Frame rate as a number (from "30000/1001").
     pub fn fps(&self) -> Option<f64> {
         let (n, d) = self.frame_rate.split_once('/')?;
         let (n, d): (f64, f64) = (n.parse().ok()?, d.parse().ok()?);
@@ -52,7 +52,7 @@ impl StreamInfo {
     }
 }
 
-// --- Rohformat von ffprobe ---
+// --- Raw ffprobe format ---
 
 #[derive(Deserialize)]
 struct RawOutput {
@@ -86,7 +86,7 @@ struct RawStream {
 }
 
 pub fn parse_json(json: &str) -> Result<ProbeInfo> {
-    let raw: RawOutput = serde_json::from_str(json).context("ffprobe-JSON nicht lesbar")?;
+    let raw: RawOutput = serde_json::from_str(json).with_context(|| tr!("probe.bad_json"))?;
     let mut info = ProbeInfo {
         duration: raw
             .format
@@ -100,7 +100,7 @@ pub fn parse_json(json: &str) -> Result<ProbeInfo> {
         let language = s.tags.get("language").cloned();
         match s.codec_type.as_deref() {
             Some("video") if info.video.is_none() => {
-                // MakeMKV-avg_frame_rate ist manchmal 0/0 -> r_frame_rate nehmen
+                // avg_frame_rate from MakeMKV is sometimes 0/0 -> use r_frame_rate
                 let rate = s
                     .avg_frame_rate
                     .filter(|r| r != "0/0")
@@ -141,16 +141,16 @@ pub async fn probe(ffprobe: &str, path: &Path) -> Result<ProbeInfo> {
         .kill_on_drop(true)
         .output()
         .await
-        .with_context(|| format!("{ffprobe} konnte nicht gestartet werden"))?;
+        .with_context(|| tr!("common.cannot_start", cmd = ffprobe))?;
     if !out.status.success() {
         bail!(
-            "ffprobe fehlgeschlagen: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+            "{}",
+            tr!("probe.failed", error = String::from_utf8_lossy(&out.stderr).trim())
         );
     }
     let info = parse_json(&String::from_utf8_lossy(&out.stdout))?;
     if info.video.is_none() {
-        bail!("keine Videospur gefunden");
+        bail!("{}", tr!("probe.no_video"));
     }
     Ok(info)
 }

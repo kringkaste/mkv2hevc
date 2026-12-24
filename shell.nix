@@ -8,12 +8,12 @@ pkgs.mkShell {
     rustfmt
     rust-analyzer
     pkg-config
-    ffmpeg-full # enthält libx265 und alle benötigten Filter (idet, bwdif, fieldmatch)
+    ffmpeg-full # includes libx265 and all required filters (idet, bwdif, fieldmatch)
     tmux
   ];
 
   RUST_BACKTRACE = "1";
-  # Nur für scripts/build-static.sh – nicht in packages, sonst linkt auch der
-  # normale (dynamische) Build gegen die statische libc.
+  # Only for scripts/build-static.sh. Not in packages, otherwise the regular
+  # (dynamic) build would link against the static libc as well.
   GLIBC_STATIC_LIB = "${pkgs.glibc.static}/lib";
 }

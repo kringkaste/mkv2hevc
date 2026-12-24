@@ -1,8 +1,8 @@
-//! Benennungs-Templates: `{title} - S{season:02}E{index:02}`.
+//! Naming templates: `{title} - S{season:02}E{index:02}`.
 //!
-//! Platzhalter: `{title}`, `{season}`, `{index}`, `{src}` (Quelldateiname ohne
-//! Endung). Zahlen können mit `:0N` auf N Stellen aufgefüllt werden.
-//! `{{` und `}}` stehen für literale Klammern. `.mkv` wird angehängt.
+//! Placeholders: `{title}`, `{season}`, `{index}`, `{src}` (source file name
+//! without extension). `:0N` pads numbers to N digits. `{{` and `}}` are
+//! literal braces. `.mkv` is appended.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -39,7 +39,7 @@ pub fn render(template: &str, ctx: &NameContext) -> Result<String, String> {
                     match chars.next() {
                         Some('}') => break,
                         Some(c) => spec.push(c),
-                        None => return Err("nicht geschlossene '{'".into()),
+                        None => return Err(tr!("naming.unclosed")),
                     }
                 }
                 let (name, fmt) = match spec.split_once(':') {
@@ -51,7 +51,7 @@ pub fn render(template: &str, ctx: &NameContext) -> Result<String, String> {
                     "src" => Value::Str(ctx.src),
                     "season" => Value::Num(ctx.season),
                     "index" => Value::Num(ctx.index),
-                    other => return Err(format!("unbekannter Platzhalter {{{other}}}")),
+                    other => return Err(tr!("naming.unknown", name = format!("{{{other}}}"))),
                 };
                 match (value, fmt) {
                     (Value::Str(s), None) => out.push_str(s),
@@ -60,23 +60,23 @@ pub fn render(template: &str, ctx: &NameContext) -> Result<String, String> {
                         let width: usize = f
                             .trim_start_matches('0')
                             .parse()
-                            .map_err(|_| format!("ungültiges Format ':{f}'"))?;
+                            .map_err(|_| tr!("naming.bad_format", format = f))?;
                         out.push_str(&format!("{n:0width$}"));
                     }
                     (Value::Str(_), Some(f)) => {
-                        return Err(format!("Format ':{f}' nur für Zahlen"));
+                        return Err(tr!("naming.numbers_only", format = f));
                     }
                 }
             }
-            '}' => return Err("einzelne '}' (als '}}' schreiben)".into()),
+            '}' => return Err(tr!("naming.single_brace")),
             c => out.push(c),
         }
     }
     Ok(out)
 }
 
-/// Erster Template-Platzhalter in `s`, z.B. `{season:02}`. Andere geschweifte
-/// Klammern sind in Verzeichnisnamen erlaubt und werden ignoriert.
+/// First template placeholder in `s`, e.g. `{season:02}`. Other braces are
+/// allowed in directory names and ignored.
 pub fn find_placeholder(s: &str) -> Option<&str> {
     s.match_indices('{').find_map(|(start, _)| {
         let len = s[start..].find('}')?;
@@ -85,15 +85,15 @@ pub fn find_placeholder(s: &str) -> Option<&str> {
     })
 }
 
-/// Hinweis, falls im Zielverzeichnis ein Platzhalter steht.
+/// Reports a placeholder in the target directory.
 pub fn check_target_dir(s: &str) -> Result<(), String> {
     match find_placeholder(s) {
-        Some(p) => Err(format!("Platzhalter {p} gehört ins Template, nicht ins Zielverzeichnis.")),
+        Some(p) => Err(tr!("naming.in_target_dir", name = p)),
         None => Ok(()),
     }
 }
 
-/// Macht aus einem gerenderten Namen einen gültigen Dateinamen.
+/// Turns a rendered name into a valid file name.
 pub fn sanitize(name: &str, windows_safe: bool) -> String {
     let mut s: String = name
         .chars()
@@ -104,7 +104,7 @@ pub fn sanitize(name: &str, windows_safe: bool) -> String {
             c => c,
         })
         .collect();
-    // Mehrfache Leerzeichen zusammenfassen, Ränder säubern
+    // Collapse repeated spaces, trim the ends
     while s.contains("  ") {
         s = s.replace("  ", " ");
     }
@@ -112,17 +112,17 @@ pub fn sanitize(name: &str, windows_safe: bool) -> String {
     if s == "." || s == ".." { String::new() } else { s }
 }
 
-/// Zerlegt einen gerenderten Namen an '/' in Unterverzeichnisse + Dateiname.
-/// Jeder Teil wird gesäubert; leere Teile und ".." sind nicht erlaubt.
+/// Splits a rendered name at '/' into subdirectories + file name. Every part
+/// is sanitized; empty parts and ".." are not allowed.
 pub fn relative_path(rendered: &str, windows_safe: bool) -> Result<PathBuf, String> {
     let mut rel = PathBuf::new();
     for part in rendered.split('/') {
         let clean = sanitize(part, windows_safe);
         if clean.is_empty() {
             return Err(if rendered.split('/').count() > 1 {
-                "leerer oder ungültiger Pfadteil".into()
+                tr!("naming.bad_part")
             } else {
-                "leerer Dateiname".into()
+                tr!("naming.empty")
             });
         }
         rel.push(clean);
@@ -130,16 +130,16 @@ pub fn relative_path(rendered: &str, windows_safe: bool) -> Result<PathBuf, Stri
     Ok(rel)
 }
 
-/// Zielpfad relativ zum Zielverzeichnis für die Anzeige.
+/// Target path relative to the target directory, for display.
 pub fn display_rel(dest: &Path, base: &Path) -> String {
     dest.strip_prefix(base).unwrap_or(dest).display().to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Conflict {
-    /// Zieldatei existiert bereits.
+    /// Target file already exists.
     Exists,
-    /// Ein anderer Eintrag im Auftrag ergibt denselben Namen.
+    /// Another entry of the job results in the same name.
     Duplicate,
 }
 
@@ -151,9 +151,9 @@ pub struct PlannedName {
 
 #[derive(Clone, Copy)]
 pub enum Titles<'a> {
-    /// Serie: ein Titel für alle Dateien.
+    /// Series: one title for all files.
     All(&'a str),
-    /// Filme: ein Titel pro Quelle, in Auftragsreihenfolge.
+    /// Movies: one title per source, in job order.
     Each(&'a [String]),
 }
 
@@ -166,9 +166,9 @@ impl<'a> Titles<'a> {
     }
 }
 
-/// Titelvorschlag für einen Film aus dem Pfad. MakeMKV hängt `_tNN` an; bleibt
-/// davor nur ein Kürzel (`A1`, `title`) übrig, zählt der Verzeichnisname.
-/// Verzeichnisse wie `dvd1` werden dabei übersprungen.
+/// Suggests a movie title from the path. MakeMKV appends `_tNN`; if only a
+/// short code (`A1`, `title`) remains, the directory name is used instead.
+/// Directories like `dvd1` are skipped.
 pub fn suggest_title(src: &Path) -> String {
     let clean = |s: &str| s.replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ");
     let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -202,8 +202,8 @@ pub struct NamingInput<'a> {
     pub windows_safe: bool,
 }
 
-/// Berechnet die Zielnamen aller Quellen in Auftragsreihenfolge.
-/// `numbers` enthält (Staffel, Folge) pro Quelle (siehe `joblist::numbers`).
+/// Computes the target names of all sources in job order. `numbers` holds
+/// (season, episode) per source (see `joblist::numbers`).
 pub fn plan(sources: &[PathBuf], numbers: &[(u32, u32)], dir: &Path, input: &NamingInput) -> Vec<PlannedName> {
     let mut planned: Vec<PlannedName> = sources
         .iter()
@@ -211,7 +211,7 @@ pub fn plan(sources: &[PathBuf], numbers: &[(u32, u32)], dir: &Path, input: &Nam
         .enumerate()
         .map(|(i, (src, &(season, index)))| {
             let stem = src.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
-            // '/' in Werten ist kein Verzeichnistrenner – nur '/' im Template selbst
+            // '/' in values is not a directory separator, only '/' in the template itself
             let title = input.titles.get(i).replace('/', "-");
             let stem = stem.replace('/', "-");
             let ctx = NameContext {
@@ -286,8 +286,8 @@ mod tests {
         assert_eq!(find_placeholder("/srv/Shows/Season {season:02}"), Some("{season:02}"));
         assert_eq!(find_placeholder("/srv/{x}/{ title }/a"), Some("{ title }"));
         assert_eq!(find_placeholder("/srv/{tvdb-123}/Season 01"), None);
-        assert_eq!(find_placeholder("/srv/offen {season"), None);
-        assert!(check_target_dir("/srv/{index}").unwrap_err().contains("{index} gehört ins Template"));
+        assert_eq!(find_placeholder("/srv/open {season"), None);
+        assert!(check_target_dir("/srv/{index}").unwrap_err().contains("{index} belongs in the template"));
         assert!(check_target_dir("/srv/Fünf Freunde").is_ok());
     }
 
@@ -345,7 +345,7 @@ mod tests {
         assert_eq!(p[1].conflict, Some(Conflict::Exists));
         assert_eq!(p[2].dest.as_ref().unwrap(), &dir.join("X - 3.mkv"));
 
-        // Staffelwechsel: gleiche Folgennummer, andere Staffel -> kein Duplikat
+        // season change: same episode number, different season -> no duplicate
         let nums = [(1, 1), (2, 1), (2, 2)];
         let input2 = NamingInput { template: "{title} S{season:02}E{index:02}", ..input };
         let p = plan(&srcs, &nums, &dir, &input2);

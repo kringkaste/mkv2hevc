@@ -1,4 +1,4 @@
-//! Profile (progressiv / interlaced / telecined) ansehen und bearbeiten.
+//! View and edit the profiles (progressive / interlaced / telecined).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
@@ -13,7 +13,15 @@ use crate::config::{Profile, Profiles};
 use crate::encode::{build_args, shell_line};
 use crate::scan::{FieldOrder, ScanType};
 
-pub const FIELDS: [&str; 6] = ["Codec", "CRF", "Preset", "x265-params", "Videofilter", "Extra-Args"];
+pub const FIELDS: [&str; 6] = ["Codec", "CRF", "Preset", "x265-params", "Video filter", "Extra args"];
+
+fn field_name(field: usize) -> String {
+    match field {
+        4 => tr!("settings.video_filter"),
+        5 => tr!("settings.extra_args"),
+        _ => FIELDS[field].into(),
+    }
+}
 
 pub fn field_value(p: &Profile, field: usize) -> String {
     match field {
@@ -32,14 +40,14 @@ pub fn apply_edit(profiles: &mut Profiles, profile: usize, field: usize, value: 
     match field {
         0 => {
             if v.is_empty() {
-                return Err("Codec darf nicht leer sein".into());
+                return Err(tr!("settings.codec_empty"));
             }
             p.video_codec = v.into();
         }
         1 => {
-            let crf: f32 = v.replace(',', ".").parse().map_err(|_| format!("'{v}' ist keine Zahl"))?;
+            let crf: f32 = v.replace(',', ".").parse().map_err(|_| tr!("settings.not_a_number", value = v))?;
             if !(0.0..=51.0).contains(&crf) {
-                return Err("CRF muss zwischen 0 und 51 liegen".into());
+                return Err(tr!("settings.crf_range"));
             }
             p.crf = crf;
         }
@@ -66,19 +74,19 @@ impl App {
                 let (profile, field) = (s.col, s.row);
                 let value = field_value(self.cfg.profiles.by_index(profile), field);
                 self.dialog = Some(Dialog::Input {
-                    title: format!("{} – {}", Profiles::NAMES[profile], FIELDS[field]),
+                    title: format!("{} – {}", Profiles::name(profile), field_name(field)),
                     input: TextInput::new(value),
                     action: InputAction::EditSetting { profile, field },
                 });
             }
             KeyCode::Char('a') => {
-                // Wert der markierten Zelle in alle Profile übernehmen
+                // Apply the selected value to all profiles
                 let v = field_value(self.cfg.profiles.by_index(s.col), s.row);
                 for i in 0..3 {
                     let _ = apply_edit(&mut self.cfg.profiles, i, s.row, &v);
                 }
                 s.dirty = true;
-                self.set_status(format!("{} in alle Profile übernommen", FIELDS[self.settings.row]));
+                self.set_status(tr!("settings.applied_to_all", field = field_name(self.settings.row)));
             }
             _ => {}
         }
@@ -88,9 +96,9 @@ impl App {
         match self.cfg.save(&self.dirs.config) {
             Ok(()) => {
                 self.settings.dirty = false;
-                self.set_status(format!("Gespeichert in {}", self.dirs.config.display()));
+                self.set_status(tr!("settings.saved", path = self.dirs.config.display()));
             }
-            Err(e) => self.message("Fehler", format!("{e:#}")),
+            Err(e) => self.message(&tr!("common.error"), format!("{e:#}")),
         }
     }
 }
@@ -100,17 +108,15 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
     let s = &app.settings;
     let header = Row::new(
         std::iter::once(Cell::from(""))
-            .chain(Profiles::NAMES.iter().enumerate().map(|(i, n)| {
+            .chain((0..3).map(|i| {
                 let st = if i == s.col { Style::default().fg(Color::Yellow).bold().underlined() } else { Style::default().fg(Color::Yellow) };
-                Cell::from(Span::styled(*n, st))
+                Cell::from(Span::styled(Profiles::name(i), st))
             }))
             .collect::<Vec<_>>(),
     );
-    let rows: Vec<Row> = FIELDS
-        .iter()
-        .enumerate()
-        .map(|(fi, name)| {
-            let mut cells = vec![Cell::from(Span::styled(*name, Style::default().bold()))];
+    let rows: Vec<Row> = (0..FIELDS.len())
+        .map(|fi| {
+            let mut cells = vec![Cell::from(Span::styled(field_name(fi), Style::default().bold()))];
             for pi in 0..3 {
                 let v = field_value(app.cfg.profiles.by_index(pi), fi);
                 let v = if v.is_empty() { "–".to_string() } else { v };
@@ -127,9 +133,9 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
         })
         .collect();
     let title = if s.dirty {
-        format!(" Encoding-Profile (geändert, nicht gespeichert) – {} ", app.dirs.config.display())
+        format!(" {} ", tr!("settings.title_dirty", path = app.dirs.config.display()))
     } else {
-        format!(" Encoding-Profile – {} ", app.dirs.config.display())
+        format!(" {} ", tr!("settings.title", path = app.dirs.config.display()))
     };
     let table = Table::new(
         rows,
@@ -140,7 +146,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
     .block(Block::bordered().border_type(BorderType::Rounded).title(title));
     f.render_stateful_widget(table, table_area, &mut TableState::default());
 
-    // Beispielaufruf für das markierte Profil
+    // Sample command for the selected profile
     let scan = match s.col {
         0 => ScanType::Progressive,
         1 => ScanType::Interlaced(FieldOrder::Tff),
@@ -149,29 +155,28 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
     let args = build_args(
         app.cfg.profiles.by_index(s.col),
         scan,
-        std::path::Path::new("<quelle>.mkv"),
-        std::path::Path::new("<ziel>.mkv.part"),
+        std::path::Path::new(&tr!("settings.example_source")),
+        std::path::Path::new(&tr!("settings.example_target")),
     );
     let text = vec![
         Line::from(shell_line(&app.cfg.tools.ffmpeg, &args)),
         Line::from(""),
         Line::from(
-            "Grau = von »progressiv« geerbt. {parity} im Filter wird durch tff/bff ersetzt. Extra-Args werden an Leerzeichen getrennt."
-                .dark_gray(),
+            tr!("settings.help").dark_gray(),
         ),
     ];
     f.render_widget(
         Paragraph::new(text)
             .wrap(Wrap { trim: false })
-            .block(Block::bordered().border_type(BorderType::Rounded).title(format!(" ffmpeg-Aufruf ({scan}) "))),
+            .block(Block::bordered().border_type(BorderType::Rounded).title(format!(" {} ", tr!("settings.command_title", scan = scan)))),
         cmd_area,
     );
 
     hints(&[
-        ("←↑↓→", "Zelle"),
-        ("Enter", "bearbeiten"),
-        ("a", "für alle Profile"),
-        ("Ctrl+S", "in Config speichern"),
-        ("Esc", "zurück"),
+        ("←↑↓→", &tr!("settings.hint_cell")),
+        ("Enter", &tr!("settings.hint_edit")),
+        ("a", &tr!("settings.hint_all")),
+        ("Ctrl+S", &tr!("settings.hint_save")),
+        ("Esc", &tr!("common.back")),
     ])
 }

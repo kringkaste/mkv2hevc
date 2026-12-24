@@ -1,5 +1,5 @@
-//! Erkennt den Scan-Typ (progressiv / interlaced / telecined) über ffprobe
-//! `field_order` und eine Stichprobe mit dem ffmpeg-Filter `idet`.
+//! Detects the scan type (progressive / interlaced / telecined) from samples
+//! taken with the ffmpeg filter `idet`, falling back to ffprobe `field_order`.
 
 use std::fmt;
 use std::path::Path;
@@ -34,7 +34,7 @@ pub enum ScanType {
 }
 
 impl ScanType {
-    /// Reihenfolge, in der man in der TUI per Override durchschaltet.
+    /// Order in which the TUI cycles through the overrides.
     pub const ALL: [ScanType; 4] = [
         ScanType::Progressive,
         ScanType::Interlaced(FieldOrder::Tff),
@@ -53,7 +53,7 @@ impl ScanType {
 impl fmt::Display for ScanType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ScanType::Progressive => write!(f, "progressiv"),
+            ScanType::Progressive => f.write_str(&tr!("scan.progressive")),
             ScanType::Interlaced(FieldOrder::Tff) => write!(f, "interlaced TFF"),
             ScanType::Interlaced(FieldOrder::Bff) => write!(f, "interlaced BFF"),
             ScanType::Telecined => write!(f, "telecined"),
@@ -82,7 +82,7 @@ impl IdetStats {
         }
     }
 
-    /// Anteil der Frames, die idet überhaupt zuordnen konnte.
+    /// Share of frames that idet could classify at all.
     pub fn determined_ratio(&self) -> f64 {
         let det = self.tff + self.bff + self.progressive;
         if det == 0 { 0.0 } else { det as f64 / (det + self.undetermined) as f64 }
@@ -112,14 +112,14 @@ impl std::iter::Sum for IdetStats {
     }
 }
 
-/// Wert hinter `label` (z.B. "TFF:") in `line` lesen.
+/// Reads the value after `label` (e.g. "TFF:") in `line`.
 fn value_after(line: &str, label: &str) -> Option<u64> {
     let rest = &line[line.find(label)? + label.len()..];
     rest.split_whitespace().next()?.parse().ok()
 }
 
-/// Wertet die stderr-Ausgabe von `-vf idet` aus. Maßgeblich sind die letzten
-/// Zeilen "Multi frame detection" und "Repeated Fields".
+/// Parses the stderr output of `-vf idet`. The last "Multi frame detection"
+/// and "Repeated Fields" lines count.
 pub fn parse_idet(stderr: &str) -> Option<IdetStats> {
     let multi = stderr
         .lines()
@@ -148,7 +148,7 @@ fn is_ntsc_rate(fps: Option<f64>) -> bool {
     fps.is_some_and(|f| (f - 30000.0 / 1001.0).abs() < 0.05)
 }
 
-/// Hinweis aus ffprobe `field_order`.
+/// Hint from ffprobe `field_order`.
 pub fn from_field_order(fo: Option<&str>) -> Option<ScanType> {
     match fo? {
         "progressive" => Some(ScanType::Progressive),
@@ -161,23 +161,23 @@ pub fn from_field_order(fo: Option<&str>) -> Option<ScanType> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Classification {
     pub scan: ScanType,
-    /// Ergebnis nicht eindeutig – in der TUI prüfen.
+    /// Result is ambiguous and should be checked in the TUI.
     pub uncertain: bool,
 }
 
-/// Klassifiziert anhand der idet-Statistik. `fps` dient zur Telecine-Plausibilisierung.
+/// Classifies the idet statistics. `fps` is a plausibility check for telecine.
 pub fn classify(stats: &IdetStats, fps: Option<f64>, cfg: &Analysis) -> Classification {
     let sure = |scan| Classification { scan, uncertain: false };
-    // Hard-Telecine (3:2-Pulldown) wiederholt 2 von 5 Feldern, das gibt es nur bei NTSC-Material.
+    // Hard telecine (3:2 pulldown) repeats 2 of 5 fields and only exists in NTSC material.
     if is_ntsc_rate(fps) && stats.repeated_ratio() > cfg.telecine_threshold {
         return sure(ScanType::Telecined);
     }
     if stats.interlaced_ratio() <= cfg.interlace_threshold {
         return sure(ScanType::Progressive);
     }
-    // Echtes Interlacing hat eine klar dominante Halbbildreihenfolge. Verteilen sich
-    // die Treffer gleichmäßig auf TFF/BFF, sind es meist Fehlalarme bei progressivem
-    // Material mit feinen Details/schneller Bewegung.
+    // Real interlacing has a clearly dominant field order. Hits spread evenly over
+    // TFF/BFF are mostly false alarms in progressive material with fine detail
+    // or fast motion.
     let (tff, bff) = (stats.tff as f64, stats.bff as f64);
     let dominance = tff.max(bff) / (tff + bff);
     if dominance >= cfg.field_dominance {
@@ -185,30 +185,30 @@ pub fn classify(stats: &IdetStats, fps: Option<f64>, cfg: &Analysis) -> Classifi
         return sure(ScanType::Interlaced(order));
     }
     Classification {
-        // field_order hilft hier nicht: progressive PAL-DVDs sind oft als "tt" markiert.
+        // field_order does not help here: progressive PAL DVDs are often flagged "tt".
         scan: ScanType::Progressive,
         uncertain: true,
     }
 }
 
-/// Eine idet-Stichprobe an einer Stelle des Videos.
+/// One idet sample at one position of the video.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Sample {
-    /// Position als Anteil der Dauer.
+    /// Position as a fraction of the duration.
     pub position: f64,
     pub stats: IdetStats,
-    /// Typ dieser Stelle, `None` bei zu wenigen auswertbaren Frames.
+    /// Type at this position, `None` if too few frames were determined.
     pub scan: Option<ScanType>,
 }
 
-/// Interlaced-Treffer, die vermutlich Fehlalarme sind: Die Halbbildreihenfolge
-/// widerspricht field_order, und weniger als die Hälfte der Frames ist betroffen.
+/// Interlaced hits that are probably false alarms: the field order contradicts
+/// field_order and less than half of the frames are affected.
 fn is_false_alarm(s: &Sample, hint: Option<ScanType>) -> bool {
     matches!((s.scan, hint), (Some(ScanType::Interlaced(a)), Some(ScanType::Interlaced(b))) if a != b)
         && s.stats.interlaced_ratio() < 0.5
 }
 
-/// Fasst mehrere Stichproben zu einem Ergebnis zusammen. `hint` ist der Typ laut field_order.
+/// Combines several samples into one result. `hint` is the type from field_order.
 pub fn combine(samples: &[(f64, IdetStats)], fps: Option<f64>, hint: Option<ScanType>, cfg: &Analysis) -> Detection {
     let samples: Vec<Sample> = samples
         .iter()
@@ -219,46 +219,46 @@ pub fn combine(samples: &[(f64, IdetStats)], fps: Option<f64>, hint: Option<Scan
         })
         .collect();
     let types: Vec<ScanType> = samples.iter().filter_map(|s| s.scan).collect();
-    // Nicht auswertbare Stellen zählen nur mit, wenn es keine anderen gibt
+    // Unusable samples only count if there are no others
     let stats: IdetStats =
         samples.iter().filter(|s| types.is_empty() || s.scan.is_some()).map(|s| s.stats).sum();
     let c = classify(&stats, fps, cfg);
 
     let mut reasons = Vec::new();
     if types.len() * 2 < samples.len() || types.is_empty() {
-        reasons.push(format!("nur {} von {} Stichproben auswertbar", types.len(), samples.len()));
+        reasons.push(tr!("scan.few_samples", usable = types.len(), total = samples.len()));
     }
     let deviating: Vec<&Sample> = samples.iter().filter(|s| s.scan.is_some_and(|t| t != c.scan)).collect();
     let differing = deviating.len();
-    // Eine einzelne, in sich widersprüchliche Stelle macht das Ergebnis nicht unsicher
+    // A single self-contradicting sample does not make the result uncertain
     let false_alarm = match deviating[..] {
         [s] if c.scan == ScanType::Progressive && types.len() >= 3 && is_false_alarm(s, hint) => Some(s.position),
         _ => None,
     };
     if differing > 0 && false_alarm.is_none() {
-        reasons.push(format!("{differing} von {} Stichproben weichen ab (gemischtes Material?)", types.len()));
+        reasons.push(tr!("scan.deviating", count = differing, total = types.len()));
     }
     if c.uncertain {
-        reasons.push("keine eindeutige Halbbildreihenfolge".into());
+        reasons.push(tr!("scan.no_dominance"));
     }
-    let mut note = format!(
-        "idet: {:.0}% interlaced, {:.0}% wiederholte Felder",
-        stats.interlaced_ratio() * 100.0,
-        stats.repeated_ratio() * 100.0
+    let mut note = tr!(
+        "scan.note",
+        interlaced = format!("{:.0}", stats.interlaced_ratio() * 100.0),
+        repeated = format!("{:.0}", stats.repeated_ratio() * 100.0)
     );
     if let Some(pos) = false_alarm {
         note.push_str(&format!(
-            " – Treffer bei {:.0}% vermutlich Fehlalarm (Halbbildreihenfolge passt nicht zu field_order)",
-            pos * 100.0
+            " – {}",
+            tr!("scan.false_alarm", pos = format!("{:.0}", pos * 100.0))
         ));
     }
     if !reasons.is_empty() {
-        note.push_str(&format!(" – unsicher: {}; bitte prüfen", reasons.join(", ")));
+        note.push_str(&format!(" – {}", tr!("scan.uncertain", reasons = reasons.join(", "))));
     }
     Detection { detected: c.scan, uncertain: !reasons.is_empty(), idet: Some(stats), samples, note }
 }
 
-/// Typ, den mehr als die Hälfte von mindestens drei Dateien hat.
+/// Type shared by more than half of at least three files.
 pub fn majority(types: &[ScanType]) -> Option<ScanType> {
     if types.len() < 3 {
         return None;
@@ -270,27 +270,27 @@ pub fn majority(types: &[ScanType]) -> Option<ScanType> {
 pub struct Detection {
     pub detected: ScanType,
     pub uncertain: bool,
-    /// Summe der ausgewerteten Stichproben.
+    /// Sum of the evaluated samples.
     pub idet: Option<IdetStats>,
     pub samples: Vec<Sample>,
-    /// Kurzbegründung für die Anzeige.
+    /// Short explanation for the UI.
     pub note: String,
 }
 
-/// Startpositionen (Anteil der Dauer) und Frames pro Stichprobe. Bei kurzen
-/// Dateien oder unbekannter Dauer eine zusammenhängende Stichprobe ab Anfang.
+/// Start positions (fraction of the duration) and frames per sample. Short files
+/// or an unknown duration get one contiguous sample from the start.
 pub fn sample_plan(duration: Option<f64>, fps: Option<f64>, cfg: &Analysis) -> (Vec<f64>, u32) {
     let n = cfg.samples.max(1);
     let frames = cfg.sample_frames.max(1);
     let total = duration.unwrap_or(0.0) * fps.filter(|f| *f > 0.0).unwrap_or(25.0);
-    // Abstand zweier Stichproben muss mindestens doppelt so lang sein wie eine Stichprobe
+    // Samples must be at least two sample lengths apart
     if total < 2.0 * f64::from(n) * f64::from(frames) {
         return (vec![0.0], n.saturating_mul(frames));
     }
     ((0..n).map(|i| (f64::from(i) + 0.5) / f64::from(n)).collect(), frames)
 }
 
-/// ffmpeg mit idet über eine Stichprobe ab `start` Sekunden laufen lassen.
+/// Runs ffmpeg with idet on one sample starting at `start` seconds.
 pub async fn run_idet(ffmpeg: &str, path: &Path, start: f64, frames: u32) -> Result<IdetStats> {
     let out = Command::new(ffmpeg)
         .args(["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info"])
@@ -303,15 +303,15 @@ pub async fn run_idet(ffmpeg: &str, path: &Path, start: f64, frames: u32) -> Res
         .kill_on_drop(true)
         .output()
         .await
-        .with_context(|| format!("{ffmpeg} konnte nicht gestartet werden"))?;
+        .with_context(|| tr!("common.cannot_start", cmd = ffmpeg))?;
     let stderr = String::from_utf8_lossy(&out.stderr);
     parse_idet(&stderr).with_context(|| {
         let tail: Vec<&str> = stderr.lines().rev().take(3).collect();
-        format!("idet lieferte kein Ergebnis: {}", tail.join(" | "))
+        tr!("scan.no_result", output = tail.join(" | "))
     })
 }
 
-/// Vollständige Erkennung: idet-Stichproben, Fallback auf field_order.
+/// Full detection: idet samples, falling back to field_order.
 pub async fn detect(ffmpeg: &str, path: &Path, probe: &ProbeInfo, cfg: &Analysis) -> Detection {
     let video = probe.video.as_ref();
     let fps = video.and_then(|v| v.fps());
@@ -337,7 +337,7 @@ pub async fn detect(ffmpeg: &str, path: &Path, probe: &ProbeInfo, cfg: &Analysis
             let mut d = combine(&samples, fps, hint, cfg);
             if let Some(e) = error {
                 d.uncertain = true;
-                d.note.push_str(&format!(" – Stichprobe fehlgeschlagen: {e:#}"));
+                d.note.push_str(&format!(" – {}", tr!("scan.sample_failed", error = format!("{e:#}"))));
             }
             d
         }
@@ -386,13 +386,13 @@ mod tests {
         assert_eq!(c(IDET_INTERLACED, pal), ScanType::Interlaced(FieldOrder::Tff));
         assert_eq!(c(IDET_PROGRESSIVE, pal), ScanType::Progressive);
         assert_eq!(c(IDET_TELECINE, ntsc), ScanType::Telecined);
-        // gleiches Muster bei PAL ist kein Telecine, sondern interlaced
+        // the same pattern in PAL is interlaced, not telecine
         assert_eq!(c(IDET_TELECINE, pal), ScanType::Interlaced(FieldOrder::Tff));
     }
 
     #[test]
     fn ambiguous_field_order_is_uncertain() {
-        // progressives Testbild mit schneller Bewegung: Fehltreffer gleichmäßig auf TFF/BFF
+        // progressive test pattern with fast motion: false hits spread evenly over TFF/BFF
         let s = IdetStats { tff: 186, bff: 186, progressive: 128, rep_neither: 500, ..Default::default() };
         let cfg = Analysis::default();
         let c = classify(&s, Some(25.0), &cfg);
@@ -404,7 +404,7 @@ mod tests {
         let cfg = Analysis::default();
         let prog = IdetStats { progressive: 390, undetermined: 10, rep_neither: 400, ..Default::default() };
         let tff = IdetStats { tff: 380, progressive: 10, undetermined: 10, rep_neither: 400, ..Default::default() };
-        // dunkle Szene: kaum auswertbar, die wenigen Treffer sind Fehlalarme
+        // dark scene: hardly usable, the few hits are false alarms
         let dark = IdetStats { tff: 9, progressive: 3, undetermined: 388, rep_neither: 400, ..Default::default() };
         let run = |v: &[IdetStats]| {
             let v: Vec<_> = v.iter().map(|s| (0.5, *s)).collect();
@@ -426,7 +426,7 @@ mod tests {
 
     #[test]
     fn contradicting_field_order_is_false_alarm() {
-        // Summen aus einer echten Folge (Film von 1974, PAL, field_order tt): 21 TFF, 160 BFF
+        // Totals from a real episode (1974 film, PAL, field_order tt): 21 TFF, 160 BFF
         let cfg = Analysis::default();
         let prog = IdetStats { progressive: 400, undetermined: 1, ..Default::default() };
         let bff = IdetStats { tff: 21, bff: 160, progressive: 218, undetermined: 2, ..Default::default() };
@@ -436,13 +436,13 @@ mod tests {
             let v: Vec<_> = v.iter().map(|s| (0.9, *s)).collect();
             let d = combine(&v, Some(25.0), hint, &cfg);
             assert_eq!(d.detected, ScanType::Progressive, "{}", d.note);
-            (d.uncertain, d.note.contains("Fehlalarm"))
+            (d.uncertain, d.note.contains("false alarm"))
         };
         assert_eq!(run(&[prog, prog, prog, prog, bff], Some(tff)), (false, true));
-        // passende oder fehlende Markierung: bleibt unsicher
+        // matching or missing flag: stays uncertain
         assert_eq!(run(&[prog, prog, prog, prog, bff], Some(ScanType::Interlaced(FieldOrder::Bff))), (true, false));
         assert_eq!(run(&[prog, prog, prog, prog, bff], None), (true, false));
-        // zwei Stellen oder eine durchgehend betroffene: bleibt unsicher
+        // two samples, or one that is affected throughout: stays uncertain
         assert_eq!(run(&[prog, prog, prog, bff, bff], Some(tff)), (true, false));
         assert_eq!(run(&[prog, prog, prog, prog, full], Some(tff)), (true, false));
     }

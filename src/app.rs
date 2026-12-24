@@ -1,5 +1,5 @@
-//! Zentraler App-State, Hintergrund-Events und Dialoge.
-//! Die screen-spezifische Tastenbehandlung und das Zeichnen liegen in `ui::*`.
+//! Central app state, background events and dialogs.
+//! Per-screen key handling and drawing live in `ui::*`.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -103,7 +103,7 @@ pub struct Dirs {
 impl Dirs {
     pub fn new() -> Result<Self> {
         let pd = directories::ProjectDirs::from("", "", "mkv2hevc")
-            .ok_or_else(|| anyhow::anyhow!("kein Home-Verzeichnis gefunden"))?;
+            .ok_or_else(|| anyhow::anyhow!("{}", tr!("cli.no_home")))?;
         let state = pd.state_dir().unwrap_or(pd.data_local_dir()).to_path_buf();
         Ok(Self {
             config: pd.config_dir().join("config.toml"),
@@ -114,22 +114,31 @@ impl Dirs {
 }
 
 pub struct TargetForm {
-    /// 0 Verzeichnis, 1 Titel, 2 Staffel, 3 Startindex, 4 Template,
-    /// 5 Dateiliste (nur Film-Modus)
+    /// 0 directory, 1 title, 2 season, 3 first episode, 4 template,
+    /// 5 file list (movie mode only)
     pub focus: usize,
     pub fields: [TextInput; 5],
     pub picker: Option<FileBrowser>,
     pub preview: TableState,
-    /// Film-Modus: ein Titel pro Datei statt Staffel/Folge.
+    /// Movie mode: one title per file instead of season/episode.
     pub movie: bool,
-    /// Template des gerade nicht aktiven Modus.
+    /// Template of the inactive mode.
     pub other_template: TextInput,
-    /// Von Hand vergebene Filmtitel; sonst gilt `naming::suggest_title`.
+    /// Movie titles set by hand; otherwise `naming::suggest_title` applies.
     pub movie_titles: HashMap<PathBuf, String>,
 }
 
 impl TargetForm {
-    pub const LABELS: [&'static str; 5] = ["Zielverzeichnis", "Titel", "Start-Staffel", "Start-Folge", "Template"];
+    /// Label of a form field, see `focus`.
+    pub fn label(field: usize) -> String {
+        match field {
+            0 => tr!("target.label_dir"),
+            1 => tr!("target.label_title"),
+            2 => tr!("target.label_season"),
+            3 => tr!("target.label_episode"),
+            _ => tr!("target.label_template"),
+        }
+    }
 
     pub fn toggle_movie(&mut self) {
         self.movie = !self.movie;
@@ -145,7 +154,7 @@ impl TargetForm {
         self.sync_selection();
     }
 
-    /// Reihenfolge der Felder im aktuellen Modus.
+    /// Field order in the current mode.
     pub fn focus_order(&self) -> &'static [usize] {
         if self.movie { &[0, 4, 5] } else { &[0, 1, 2, 3, 4] }
     }
@@ -157,7 +166,7 @@ impl TargetForm {
         self.sync_selection();
     }
 
-    /// Markierung in der Dateiliste nur zeigen, wenn sie den Fokus hat.
+    /// Show the selection in the file list only while it has the focus.
     fn sync_selection(&mut self) {
         let sel = (self.focus == 5).then(|| self.preview.selected().unwrap_or(0));
         self.preview.select(sel);
@@ -186,7 +195,7 @@ pub struct RunView {
     pub started: Instant,
     pub item_started: Instant,
     pub finished: Option<bool>,
-    /// Gesamtlaufzeit, sobald der Lauf beendet ist.
+    /// Total runtime, set once the run has finished.
     pub runtime: Option<Duration>,
     pub table: TableState,
 }
@@ -202,18 +211,18 @@ pub struct App {
     pub should_quit: bool,
     quit_after_abort: bool,
 
-    // Auswahl
+    // Selection
     pub browser: FileBrowser,
     pub focus: Focus,
-    /// Auftrag inkl. Staffel-Trennern (Quelle der Wahrheit, `job_state` indiziert hierauf).
+    /// Job including season breaks (source of truth, `job_state` indexes into it).
     pub job_entries: Vec<JobEntry>,
-    /// Nur die Dateien aus `job_entries` (abgeleitet, siehe `sync_job_files`).
+    /// Only the files from `job_entries` (derived, see `sync_job_files`).
     pub job_files: Vec<PathBuf>,
     pub job_state: ListState,
     pub probes: HashMap<PathBuf, ProbeState>,
     probe_wanted: Option<(PathBuf, Instant)>,
 
-    // Analyse
+    // Analysis
     pub analysis: HashMap<PathBuf, AnalysisEntry>,
     pub analyze_state: TableState,
 
@@ -277,12 +286,12 @@ impl App {
         app
     }
 
-    /// Nach jeder Änderung an `job_entries` aufrufen.
+    /// Call after every change to `job_entries`.
     pub fn sync_job_files(&mut self) {
         self.job_files = joblist::files(&self.job_entries);
     }
 
-    /// Start-Staffel aus dem Ziel-Formular (Fallback 1).
+    /// First season from the target form (fallback 1).
     pub fn start_season(&self) -> u32 {
         self.target.fields[2].value.trim().parse().unwrap_or(1)
     }
@@ -303,9 +312,9 @@ impl App {
         self.run.as_ref().is_some_and(|r| r.finished.is_none())
     }
 
-    // ---------- Probe (Info-Panel) ----------
+    // ---------- Probe (info panel) ----------
 
-    /// Merkt die markierte Datei vor; geprobt wird erst, wenn die Auswahl kurz stillsteht.
+    /// Queues the selected file; it is probed once the selection rests for a moment.
     pub fn want_probe_for_selection(&mut self) {
         let path = match self.focus {
             Focus::Files => self.browser.selected().filter(|e| e.is_mkv).map(|e| e.path.clone()),
@@ -345,9 +354,9 @@ impl App {
         }
     }
 
-    // ---------- Analyse ----------
+    // ---------- Analysis ----------
 
-    /// Startet die Analyse für alle Dateien des Auftrags, die noch kein Ergebnis haben.
+    /// Starts the analysis for all job files without a result.
     pub fn start_analysis(&mut self) {
         let todo: Vec<PathBuf> = self
             .job_files
@@ -377,7 +386,7 @@ impl App {
         })
     }
 
-    // ---------- Events aus Hintergrund-Tasks ----------
+    // ---------- Events from background tasks ----------
 
     pub fn on_app_event(&mut self, ev: AppEvent) {
         match ev {
@@ -458,7 +467,7 @@ impl App {
         }
     }
 
-    // ---------- Tasten ----------
+    // ---------- Keys ----------
 
     pub fn on_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Release {
@@ -484,13 +493,12 @@ impl App {
     pub fn request_quit(&mut self) {
         if self.is_running() {
             self.confirm(
-                "Beenden",
-                "Der Batch läuft noch. Aktuelle Datei abbrechen und beenden?\n\
-                 Der Auftrag kann beim nächsten Start fortgesetzt werden.",
+                &tr!("dialog.quit"),
+                tr!("dialog.quit_running"),
                 Action::AbortRunAndQuit,
             );
         } else if !self.job_files.is_empty() && self.run.is_none() {
-            self.confirm("Beenden", "Der Auftrag ist noch nicht gestartet. Trotzdem beenden?", Action::Quit);
+            self.confirm(&tr!("dialog.quit"), tr!("dialog.quit_unstarted"), Action::Quit);
         } else {
             self.should_quit = true;
         }
@@ -520,17 +528,17 @@ impl App {
             Dialog::Resume { path, job } => match key.code {
                 KeyCode::Char('j' | 'J' | 'y' | 'Y') | KeyCode::Enter => self.start_runner(*job),
                 KeyCode::Char('n' | 'N') | KeyCode::Esc => {}
-                KeyCode::Char('v' | 'V') => {
+                KeyCode::Char('d' | 'D' | 'v' | 'V') => {
                     let mut job = *job;
                     for i in &mut job.items {
                         if matches!(i.status, ItemStatus::Pending | ItemStatus::Running) {
                             i.status = ItemStatus::Skipped;
-                            i.message = Some("verworfen".into());
+                            i.message = Some(tr!("message.discarded"));
                         }
                     }
                     match job.save(&self.dirs.jobs) {
-                        Ok(()) => self.set_status(format!("Auftrag {} verworfen", job.id)),
-                        Err(e) => self.message("Fehler", format!("{e:#}")),
+                        Ok(()) => self.set_status(tr!("dialog.job_discarded", id = job.id)),
+                        Err(e) => self.message(&tr!("common.error"), format!("{e:#}")),
                     }
                 }
                 _ => self.dialog = Some(Dialog::Resume { path, job }),
@@ -569,11 +577,11 @@ impl App {
             InputAction::CreateDir(parent) => {
                 let name = value.trim();
                 if name.is_empty() || name.contains('/') {
-                    self.message("Fehler", "Ungültiger Verzeichnisname");
+                    self.message(&tr!("common.error"), tr!("dialog.bad_dir_name"));
                     return;
                 }
                 if let Err(e) = crate::naming::check_target_dir(name) {
-                    self.message("Fehler", e);
+                    self.message(&tr!("common.error"), e);
                     return;
                 }
                 let dir = parent.join(name);
@@ -583,12 +591,12 @@ impl App {
                             p.cd(dir);
                         }
                     }
-                    Err(e) => self.message("Fehler", format!("{}: {e}", dir.display())),
+                    Err(e) => self.message(&tr!("common.error"), format!("{}: {e}", dir.display())),
                 }
             }
             InputAction::MovieTitle(src) => {
                 let t = value.trim();
-                // leer: wieder den Vorschlag verwenden
+                // empty: back to the suggestion
                 if t.is_empty() {
                     self.target.movie_titles.remove(&src);
                 } else {
@@ -603,12 +611,12 @@ impl App {
                     self.browser.cd(p);
                     self.want_probe_for_selection();
                 } else {
-                    self.message("Fehler", format!("{} ist kein Verzeichnis", p.display()));
+                    self.message(&tr!("common.error"), tr!("common.not_a_directory", path = p.display()));
                 }
             }
             InputAction::EditSetting { profile, field } => {
                 if let Err(e) = crate::ui::settings::apply_edit(&mut self.cfg.profiles, profile, field, &value) {
-                    self.message("Ungültiger Wert", e);
+                    self.message(&tr!("dialog.bad_value"), e);
                 } else {
                     self.settings.dirty = true;
                 }
@@ -616,13 +624,13 @@ impl App {
         }
     }
 
-    // ---------- Auftrag starten ----------
+    // ---------- Start job ----------
 
     pub fn start_job(&mut self) {
         let (dir, planned) = match self.planned_names() {
             Ok(x) => x,
             Err(e) => {
-                self.message("Auftrag unvollständig", e);
+                self.message(&tr!("target.job_incomplete"), e);
                 return;
             }
         };
@@ -635,8 +643,8 @@ impl App {
             };
             items.push(job::JobItem {
                 src: src.clone(),
-                dest: pn.dest.expect("geprüft"),
-                scan: entry.effective_scan().expect("geprüft"),
+                dest: pn.dest.expect("checked"),
+                scan: entry.effective_scan().expect("checked"),
                 duration,
                 status: ItemStatus::Pending,
                 message: None,
@@ -645,7 +653,7 @@ impl App {
         }
         let job = Job::new(dir, self.cfg.profiles.clone(), self.cfg.tools.ffmpeg.clone(), items);
         if let Err(e) = job.save(&self.dirs.jobs) {
-            self.message("Fehler", format!("Auftrag nicht speicherbar: {e:#}"));
+            self.message(&tr!("common.error"), tr!("dialog.job_not_saved", error = format!("{e:#}")));
             return;
         }
         self.start_runner(job);
@@ -676,7 +684,7 @@ impl App {
         self.screen = Screen::Run;
     }
 
-    /// Nach Abschluss eines Laufs zurück zur Auswahl mit leerem Auftrag.
+    /// Back to the selection with an empty job after a run.
     pub fn reset_after_run(&mut self) {
         self.run = None;
         self.job_entries.clear();
@@ -690,7 +698,7 @@ impl App {
     }
 }
 
-/// Terminal-Glocke (BEL): tmux markiert das Fenster, viele Terminals melden es.
+/// Terminal bell (BEL): tmux flags the window, many terminals report it.
 fn ring_bell() {
     use std::io::Write;
     let mut out = std::io::stdout();
@@ -707,7 +715,7 @@ pub fn expand_tilde(s: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Ein einzelner Worker analysiert sequenziell (idet ist IO-/CPU-lastig).
+/// A single worker analyzes sequentially (idet is heavy on IO and CPU).
 fn spawn_analysis_worker(cfg: Config, tx: UnboundedSender<AppEvent>) -> UnboundedSender<PathBuf> {
     let (atx, mut arx) = tokio::sync::mpsc::unbounded_channel::<PathBuf>();
     tokio::spawn(async move {

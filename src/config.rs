@@ -1,17 +1,18 @@
-//! Konfiguration: TOML-Datei unter ~/.config/mkv2hevc/config.toml.
+//! Configuration: TOML file at ~/.config/mkv2hevc/config.toml.
 //!
-//! Im Dateiformat erben die Profile `interlaced` und `telecined` alle nicht
-//! gesetzten Felder von `progressive`. Zur Laufzeit liegen immer drei
-//! vollständig aufgelöste Profile vor.
+//! In the file, the profiles `interlaced` and `telecined` inherit all unset
+//! fields from `progressive`. At runtime there are always three fully
+//! resolved profiles.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Language;
 use crate::scan::ScanType;
 
-/// Ein vollständiges Encoding-Profil. Fehlende Felder bekommen die Defaults.
+/// A complete encoding profile. Missing fields use the defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
@@ -19,7 +20,7 @@ pub struct Profile {
     pub crf: f32,
     pub preset: String,
     pub x265_params: String,
-    /// Videofilter für `-vf`. `{parity}` wird durch `tff`/`bff` ersetzt.
+    /// Video filter for `-vf`. `{parity}` is replaced by `tff`/`bff`.
     pub video_filter: String,
     pub extra_args: Vec<String>,
 }
@@ -37,7 +38,7 @@ impl Default for Profile {
     }
 }
 
-/// Profil im Dateiformat: alle Felder optional, fehlende erben von `progressive`.
+/// Profile as stored in the file: missing fields inherit from `progressive`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct ProfileOverride {
@@ -67,7 +68,7 @@ impl ProfileOverride {
         }
     }
 
-    /// Speichert nur die Felder, die vom Basisprofil abweichen.
+    /// Keeps only the fields that differ from the base profile.
     fn diff(p: &Profile, base: &Profile) -> Self {
         fn d<T: PartialEq + Clone>(a: &T, b: &T) -> Option<T> {
             (a != b).then(|| a.clone())
@@ -86,18 +87,18 @@ impl ProfileOverride {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Analysis {
-    /// Anzahl der idet-Stichproben, gleichmäßig über die Laufzeit verteilt.
+    /// Number of idet samples, spread evenly over the runtime.
     pub samples: u32,
-    /// Frames pro Stichprobe.
+    /// Frames per sample.
     pub sample_frames: u32,
-    /// Mindestanteil auswertbarer Frames, damit eine Stichprobe zählt.
+    /// Minimum share of determined frames for a sample to count.
     pub min_determined: f64,
-    /// Anteil interlaced erkannter Frames, ab dem eine Quelle als interlaced gilt.
+    /// Share of interlaced frames above which a source is interlaced.
     pub interlace_threshold: f64,
-    /// Anteil wiederholter Felder (bei ~29.97 fps), ab dem eine Quelle als telecined gilt.
+    /// Share of repeated fields (at ~29.97 fps) above which a source is telecined.
     pub telecine_threshold: f64,
-    /// Mindestanteil der dominanten Halbbildreihenfolge (TFF bzw. BFF), damit
-    /// idet-Treffer als echtes Interlacing gelten.
+    /// Minimum share of the dominant field order (TFF or BFF) for idet hits
+    /// to count as real interlacing.
     pub field_dominance: f64,
 }
 
@@ -117,11 +118,11 @@ impl Default for Analysis {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Naming {
-    /// Template im Serien-Modus.
+    /// Template in series mode.
     pub template: String,
-    /// Template im Film-Modus.
+    /// Template in movie mode.
     pub movie_template: String,
-    /// Zeichen ersetzen, die unter Windows/SMB nicht erlaubt sind.
+    /// Replace characters that are not allowed on Windows/SMB.
     pub windows_safe: bool,
 }
 
@@ -138,12 +139,12 @@ impl Default for Naming {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Notify {
-    /// Shell-Befehl (per `sh -c`), der am Ende eines Auftrags läuft. Leer = aus.
-    /// Daten kommen als Umgebungsvariablen `MKV2HEVC_*`.
+    /// Shell command (via `sh -c`) run at the end of a job. Empty = off.
+    /// Data is passed as `MKV2HEVC_*` environment variables.
     pub command: String,
-    /// Den Befehl zusätzlich sofort ausführen, wenn eine Datei fehlschlägt.
+    /// Also run the command immediately when a file fails.
     pub on_failure: bool,
-    /// Terminal-Glocke bei Fehler und am Ende (tmux markiert das Fenster).
+    /// Terminal bell on errors and at the end (tmux flags the window).
     pub bell: bool,
 }
 
@@ -195,6 +196,8 @@ impl Default for ProfilesFile {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct ConfigFile {
+    // plain values must come before the tables
+    language: Language,
     tools: Tools,
     paths: Paths,
     analysis: Analysis,
@@ -203,7 +206,7 @@ struct ConfigFile {
     profiles: ProfilesFile,
 }
 
-/// Die drei aufgelösten Profile.
+/// The three resolved profiles.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Profiles {
     pub progressive: Profile,
@@ -229,7 +232,14 @@ impl Default for Profiles {
 }
 
 impl Profiles {
-    pub const NAMES: [&'static str; 3] = ["progressiv", "interlaced", "telecined"];
+    /// Display name, same order as `by_index`.
+    pub fn name(i: usize) -> String {
+        match i {
+            0 => tr!("scan.progressive"),
+            1 => "interlaced".into(),
+            _ => "telecined".into(),
+        }
+    }
 
     pub fn for_scan(&self, scan: ScanType) -> &Profile {
         match scan {
@@ -274,6 +284,7 @@ impl Profiles {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Config {
+    pub language: Language,
     pub tools: Tools,
     pub paths: Paths,
     pub analysis: Analysis,
@@ -286,6 +297,7 @@ impl Config {
     pub fn from_toml(s: &str) -> Result<Self> {
         let f: ConfigFile = toml::from_str(s)?;
         Ok(Self {
+            language: f.language,
             profiles: Profiles::from_file(&f.profiles),
             tools: f.tools,
             paths: f.paths,
@@ -297,6 +309,7 @@ impl Config {
 
     pub fn to_toml(&self) -> Result<String> {
         let f = ConfigFile {
+            language: self.language,
             tools: self.tools.clone(),
             paths: self.paths.clone(),
             analysis: self.analysis.clone(),
@@ -307,12 +320,12 @@ impl Config {
         Ok(toml::to_string_pretty(&f)?)
     }
 
-    /// Lädt die Config. Existiert sie nicht, wird sie mit Defaults angelegt.
+    /// Loads the config, or creates it with defaults if it does not exist.
     pub fn load_or_create(path: &Path) -> Result<Self> {
         if path.exists() {
             let s = std::fs::read_to_string(path)
-                .with_context(|| format!("Config {} nicht lesbar", path.display()))?;
-            Self::from_toml(&s).with_context(|| format!("Config {} fehlerhaft", path.display()))
+                .with_context(|| tr!("file.unreadable", path = path.display()))?;
+            Self::from_toml(&s).with_context(|| tr!("file.invalid", path = path.display()))
         } else {
             let cfg = Self::default();
             cfg.save(path)?;
@@ -325,13 +338,22 @@ impl Config {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(path, self.to_toml()?)
-            .with_context(|| format!("Config {} nicht schreibbar", path.display()))
+            .with_context(|| tr!("file.unwritable", path = path.display()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_setting() {
+        assert_eq!(Config::from_toml("").unwrap().language, Language::Auto);
+        let cfg = Config::from_toml("language = \"de\"\n").unwrap();
+        assert_eq!(cfg.language, Language::De);
+        assert_eq!(Config::from_toml(&cfg.to_toml().unwrap()).unwrap(), cfg);
+        assert!(Config::from_toml("language = \"fr\"\n").is_err());
+    }
 
     #[test]
     fn inheritance_from_progressive() {
@@ -354,7 +376,7 @@ mod tests {
         assert_eq!(cfg.profiles.interlaced.preset, "medium");
         assert_eq!(cfg.profiles.interlaced.video_filter, "yadif");
         assert_eq!(cfg.profiles.interlaced.extra_args.len(), 2);
-        // telecined-Tabelle fehlt -> Default-Filter, Rest von progressive
+        // no telecined table -> default filter, the rest from progressive
         assert_eq!(cfg.profiles.telecined.video_filter, "fieldmatch,decimate");
         assert_eq!(cfg.profiles.telecined.crf, 18.0);
     }
@@ -379,7 +401,7 @@ mod tests {
         let cfg = Config::from_toml("[profiles.progressive]\npreset = \"medium\"\n\n[notify]\ncommand = 'true'\n").unwrap();
         assert_eq!(cfg.profiles.progressive.preset, "medium");
         assert_eq!(cfg.profiles.progressive.crf, 20.0);
-        // geerbt, Filter bleibt der Default des Profils
+        // inherited, but the filter stays the profile default
         assert_eq!(cfg.profiles.interlaced.preset, "medium");
         assert!(cfg.profiles.interlaced.video_filter.starts_with("bwdif"));
         assert_eq!(cfg.notify.command, "true");

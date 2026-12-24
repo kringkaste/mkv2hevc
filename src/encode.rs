@@ -1,11 +1,11 @@
-//! Baut den ffmpeg-Aufruf und wertet `-progress pipe:1` aus.
+//! Builds the ffmpeg call and parses `-progress pipe:1`.
 
 use std::path::Path;
 
 use crate::config::Profile;
 use crate::scan::ScanType;
 
-/// Argumente für ffmpeg (ohne Programmname).
+/// Arguments for ffmpeg (without the program name).
 pub fn build_args(profile: &Profile, scan: ScanType, src: &Path, out: &Path) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let mut push = |s: &str| a.push(s.to_string());
@@ -14,7 +14,7 @@ pub fn build_args(profile: &Profile, scan: ScanType, src: &Path, out: &Path) -> 
     }
     push("-i");
     a.push(src.to_string_lossy().into_owned());
-    // Erste Videospur + alle Audio-/Untertitel-/Anhangspuren, Kapitel und Metadaten
+    // First video track + all audio/subtitle/attachment tracks, chapters and metadata
     for s in [
         "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?", "-map", "0:t?",
         "-map_chapters", "0", "-map_metadata", "0",
@@ -54,7 +54,7 @@ fn fmt_crf(crf: f32) -> String {
     }
 }
 
-/// Darstellung für Logs/Anzeige, mit einfachem Shell-Quoting.
+/// Representation for logs and UI, with simple shell quoting.
 pub fn shell_line(program: &str, args: &[String]) -> String {
     let q = |s: &str| {
         if s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=,+".contains(c)) {
@@ -72,9 +72,9 @@ pub fn shell_line(program: &str, args: &[String]) -> String {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Progress {
-    /// Bisher encodierte Zeit in Sekunden.
+    /// Encoded time so far in seconds.
     pub out_time: f64,
-    /// Bisher encodierte Bilder.
+    /// Encoded frames so far.
     pub frame: u64,
     pub fps: f64,
     pub speed: f64,
@@ -82,11 +82,11 @@ pub struct Progress {
 }
 
 impl Progress {
-    /// Korrigiert `out_time` und `speed` anhand der Bildanzahl.
+    /// Corrects `out_time` and `speed` using the frame count.
     ///
-    /// ffmpegs `out_time` kann an einer Spur mit sehr wenigen Paketen hängen
-    /// bleiben (z.B. DVD-Untertitel mit nur einer Einblendung), während das
-    /// Video normal weiterläuft. `out_fps` ist die Bildrate der Ausgabe.
+    /// `out_time` can get stuck on a track with very few packets (e.g. DVD
+    /// subtitles with a single entry) while the video keeps going. `out_fps` is
+    /// the frame rate of the output.
     pub fn with_frame_time(mut self, out_fps: Option<f64>) -> Self {
         if let Some(out_fps) = out_fps.filter(|f| *f > 0.0) {
             let by_frames = self.frame as f64 / out_fps;
@@ -101,7 +101,7 @@ impl Progress {
     }
 }
 
-/// Liest die Bildrate des Ausgabevideos aus der ffmpeg-Ausgabe (stderr).
+/// Reads the frame rate of the output video from the ffmpeg output (stderr).
 #[derive(Default)]
 pub struct OutputFps {
     in_output: bool,
@@ -126,7 +126,7 @@ impl OutputFps {
     }
 }
 
-/// Sammelt `key=value`-Zeilen und liefert pro Block ein [`Progress`].
+/// Collects `key=value` lines and returns one [`Progress`] per block.
 #[derive(Default)]
 pub struct ProgressParser {
     cur: Progress,
@@ -137,7 +137,7 @@ impl ProgressParser {
         let (k, v) = line.trim().split_once('=')?;
         let v = v.trim();
         match k {
-            // out_time_us ist korrekt in µs (out_time_ms trotz des Namens ebenfalls)
+            // out_time_us really is in µs (so is out_time_ms, despite its name)
             "out_time_us" => {
                 if let Ok(us) = v.parse::<i64>() {
                     self.cur.out_time = us.max(0) as f64 / 1_000_000.0;
@@ -210,19 +210,19 @@ mod tests {
         assert_eq!(out[0].speed, 3.5);
         assert!(!out[0].end);
         assert_eq!(out[1].out_time, 8.0);
-        assert_eq!(out[1].speed, 3.5); // N/A behält den alten Wert
+        assert_eq!(out[1].speed, 3.5); // N/A keeps the old value
         assert!(out[1].end);
     }
 
     #[test]
     fn stuck_out_time_uses_frames() {
-        // Werte aus einem echten Lauf: Untertitelspur mit nur einem Paket
+        // values from a real run: subtitle track with a single packet
         let p = Progress { out_time: 64.23, frame: 35676, fps: 24.0, speed: 0.0426, end: true };
         let c = p.with_frame_time(Some(25.0));
         assert!((c.out_time - 1427.04).abs() < 0.001);
         assert!((c.speed - 0.96).abs() < 0.001);
         assert_eq!(p.with_frame_time(None), p);
-        // out_time weiter als die Bildanzahl: unverändert
+        // out_time ahead of the frame count: unchanged
         let ok = Progress { out_time: 10.0, frame: 240, fps: 48.0, speed: 2.0, end: false };
         assert_eq!(ok.with_frame_time(Some(25.0)), ok);
     }

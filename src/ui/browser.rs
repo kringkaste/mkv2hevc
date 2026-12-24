@@ -1,4 +1,4 @@
-//! Screen 1: Dateisystem durchsuchen und MKVs in Reihenfolge zum Auftrag hinzufügen.
+//! Screen 1: browse the file system and add MKVs to the job in order.
 
 use std::path::{Path, PathBuf};
 
@@ -74,7 +74,7 @@ impl App {
                     }
                 }
                 let n = self.job_files.len() - before;
-                self.set_status(format!("{n} Datei(en) hinzugefügt"));
+                self.set_status(tr!("browser.added", count = n));
             }
             KeyCode::Char('.') => {
                 b.show_hidden = !b.show_hidden;
@@ -87,7 +87,7 @@ impl App {
             KeyCode::Char('r') => b.reload(),
             KeyCode::Char('g') => {
                 self.dialog = Some(Dialog::Input {
-                    title: "Gehe zu Verzeichnis".into(),
+                    title: tr!("browser.goto"),
                     input: TextInput::new(self.browser.cwd.display().to_string()),
                     action: InputAction::GoTo,
                 });
@@ -103,18 +103,18 @@ impl App {
         }
         let p = e.path.clone();
         if self.job_files.contains(&p) {
-            self.set_status(format!("{} ist bereits im Auftrag", file_name(&p)));
+            self.set_status(tr!("browser.already_added", file = file_name(&p)));
         } else {
             self.job_entries.push(JobEntry::File(p));
             self.sync_job_files();
         }
     }
 
-    /// Staffel-Trenner einfügen: in der Auftragsliste nach dem markierten Eintrag,
-    /// sonst am Ende.
+    /// Inserts a season break: after the selected entry in the job list,
+    /// otherwise at the end.
     fn insert_season_break(&mut self) {
         if self.job_entries.is_empty() {
-            self.set_status("Erst Dateien hinzufügen, dann den Staffel-Trenner setzen");
+            self.set_status(tr!("browser.break_needs_files"));
             return;
         }
         let pos = match (self.focus, self.job_state.selected()) {
@@ -126,7 +126,7 @@ impl App {
             self.job_state.select(Some(pos));
         }
         let season = joblist::season_after_break(&self.job_entries, pos, self.start_season());
-        self.set_status(format!("Staffel-Trenner gesetzt – ab hier Staffel {season}, Folge 1"));
+        self.set_status(tr!("browser.break_added", season = season));
     }
 
     fn joblist_key(&mut self, key: KeyEvent, shift: bool) {
@@ -171,10 +171,10 @@ impl App {
 
     fn goto_analyze(&mut self) {
         if self.job_files.is_empty() {
-            self.set_status("Der Auftrag ist leer – Dateien mit Leertaste hinzufügen");
+            self.set_status(tr!("browser.job_empty"));
             return;
         }
-        // Analyse-Ergebnisse entfernter Dateien verwerfen
+        // Drop analysis results of removed files
         let files = self.job_files.clone();
         self.analysis.retain(|p, _| files.contains(p));
         self.start_analysis();
@@ -196,7 +196,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
     let [left, right] = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(area);
     let [joblist, info] = Layout::vertical([Constraint::Min(5), Constraint::Length(11)]).areas(right);
 
-    // Dateien
+    // Files
     let b = &mut app.browser;
     let items: Vec<ListItem> = b
         .entries
@@ -227,7 +227,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
         .highlight_symbol("▌");
     f.render_stateful_widget(list, left, &mut b.state);
 
-    // Auftrag (Dateien mit Staffel/Folge, Trenner als eigene Zeile)
+    // Job (files with season/episode, breaks on their own line)
     let start_season = app.start_season();
     let start_index: u32 = app.target.fields[3].value.trim().parse().unwrap_or(1);
     let numbers = joblist::numbers(&app.job_entries, start_season, start_index);
@@ -255,7 +255,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
             JobEntry::SeasonBreak => {
                 season += 1;
                 ListItem::new(Line::from(Span::styled(
-                    format!("──────── Staffel {season} ────────"),
+                    format!("──────── {} ────────", tr!("common.season", n = season)),
                     Style::default().fg(Color::Magenta).bold(),
                 )))
             }
@@ -263,9 +263,9 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
         .collect();
     let breaks = app.job_entries.len() - app.job_files.len();
     let title = if breaks > 0 {
-        format!(" Auftrag ({} Dateien, {} Staffeln) ", app.job_files.len(), breaks + 1)
+        format!(" {} ", tr!("browser.title_job_seasons", files = app.job_files.len(), seasons = breaks + 1))
     } else {
-        format!(" Auftrag ({} Dateien) ", app.job_files.len())
+        format!(" {} ", tr!("browser.title_job", files = app.job_files.len()))
     };
     let list = List::new(items)
         .block(panel(title, app.focus == Focus::Job))
@@ -273,54 +273,55 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
         .highlight_symbol("▌");
     f.render_stateful_widget(list, joblist, &mut app.job_state);
 
-    // Info zur markierten Datei
+    // Info about the selected file
     let path: Option<PathBuf> = match app.focus {
         Focus::Files => app.browser.selected().filter(|e| e.is_mkv).map(|e| e.path.clone()),
         Focus::Job => app.job_state.selected().and_then(|i| app.job_entries.get(i)).and_then(|e| e.path().cloned()),
     };
     let lines = info_lines(app, path.as_deref());
     f.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel(" Info ".into(), false)),
+        Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel(format!(" {} ", tr!("browser.title_info")), false)),
         info,
     );
 
     match app.focus {
         Focus::Files => hints(&[
-            ("←→", "Verzeichnis"),
-            ("Space", "hinzufügen"),
-            ("a", "alle MKVs"),
-            ("s", "Staffel-Trenner"),
-            ("g", "gehe zu"),
-            ("f", "alle Dateien"),
-            ("Tab", "Auftrag"),
-            ("p", "Profile"),
-            ("n", "weiter"),
-            ("q", "Ende"),
+            ("←→", &tr!("browser.hint_dir")),
+            ("Space", &tr!("browser.hint_add")),
+            ("a", &tr!("browser.hint_all")),
+            ("s", &tr!("browser.hint_break")),
+            ("g", &tr!("browser.hint_goto")),
+            ("f", &tr!("browser.hint_all_files")),
+            ("Tab", &tr!("browser.hint_job")),
+            ("p", &tr!("common.profiles")),
+            ("n", &tr!("common.next")),
+            ("q", &tr!("common.quit")),
         ]),
         Focus::Job => hints(&[
-            ("K/J ⇧↑↓", "verschieben"),
-            ("d", "entfernen"),
-            ("s", "Staffel-Trenner danach"),
-            ("D", "leeren"),
-            ("Tab", "Dateien"),
-            ("n", "weiter"),
-            ("q", "Ende"),
+            ("K/J ⇧↑↓", &tr!("browser.hint_move")),
+            ("d", &tr!("browser.hint_remove")),
+            ("s", &tr!("browser.hint_break_after")),
+            ("D", &tr!("browser.hint_clear")),
+            ("Tab", &tr!("browser.hint_files")),
+            ("n", &tr!("common.next")),
+            ("q", &tr!("common.quit")),
         ]),
     }
 }
 
 fn info_lines(app: &App, path: Option<&Path>) -> Vec<Line<'static>> {
     let Some(path) = path else {
-        return vec![Line::from("keine MKV-Datei markiert".dark_gray())];
+        return vec![Line::from(tr!("info.none").dark_gray())];
     };
     let mut lines = vec![Line::from(file_name(path).bold())];
     match app.probes.get(path) {
-        None | Some(ProbeState::Loading) => lines.push(Line::from("lese mit ffprobe …".dark_gray())),
+        None | Some(ProbeState::Loading) => lines.push(Line::from(tr!("info.loading").dark_gray())),
         Some(ProbeState::Failed(e)) => lines.push(Line::from(Span::styled(e.clone(), Style::default().fg(Color::Red)))),
         Some(ProbeState::Ready(i)) => {
             if let Some(v) = &i.video {
                 lines.push(Line::from(format!(
-                    "Video:     {} {}x{} {} fps  DAR {}",
+                    "{:<12}{} {}x{} {} fps  DAR {}",
+                    tr!("info.video"),
                     v.codec,
                     v.width,
                     v.height,
@@ -328,21 +329,23 @@ fn info_lines(app: &App, path: Option<&Path>) -> Vec<Line<'static>> {
                     v.dar.as_deref().unwrap_or("?")
                 )));
                 lines.push(Line::from(format!(
-                    "Halbbild:  {}",
-                    v.field_order.as_deref().unwrap_or("unbekannt")
+                    "{:<12}{}",
+                    tr!("info.field_order"),
+                    v.field_order.clone().unwrap_or_else(|| tr!("info.unknown"))
                 )));
             }
             lines.push(Line::from(format!(
-                "Dauer:     {}   Kapitel: {}",
+                "{:<12}{}   {}",
+                tr!("info.duration"),
                 i.duration.map(fmt_duration).unwrap_or_else(|| "?".into()),
-                i.chapters
+                tr!("info.chapters", count = i.chapters)
             )));
             let audio: Vec<String> = i.audio.iter().map(|s| s.short()).collect();
-            lines.push(Line::from(format!("Audio:     {}", if audio.is_empty() { "–".into() } else { audio.join(", ") })));
+            lines.push(Line::from(format!("{:<12}{}", tr!("info.audio"), if audio.is_empty() { "–".into() } else { audio.join(", ") })));
             let subs: Vec<String> = i.subtitles.iter().map(|s| s.short()).collect();
-            lines.push(Line::from(format!("Untertitel:{}", if subs.is_empty() { " –".into() } else { format!(" {}", subs.join(", ")) })));
+            lines.push(Line::from(format!("{:<12}{}", tr!("info.subtitles"), if subs.is_empty() { "–".into() } else { subs.join(", ") })));
             if let Ok(m) = std::fs::metadata(path) {
-                lines.push(Line::from(format!("Größe:     {}", fmt_size(m.len()))));
+                lines.push(Line::from(format!("{:<12}{}", tr!("info.size"), fmt_size(m.len()))));
             }
         }
     }

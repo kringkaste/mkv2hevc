@@ -1,6 +1,6 @@
-//! Arbeitet einen Auftrag sequenziell ab: ein ffmpeg-Prozess nach dem anderen.
-//! Der Status wird nach jeder Änderung als JSON gesichert, damit ein
-//! abgebrochener Batch später fortgesetzt werden kann.
+//! Works through a job sequentially, one ffmpeg process at a time. The state
+//! is saved as JSON after every change so that an aborted batch can be
+//! resumed later.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -19,9 +19,9 @@ use crate::notify::{self, Notification};
 
 #[derive(Debug)]
 pub enum RunnerCmd {
-    /// Aktuelle Datei abbrechen und mit der nächsten weitermachen.
+    /// Abort the current file and continue with the next one.
     Skip,
-    /// Ganzen Batch abbrechen (Auftrag bleibt fortsetzbar).
+    /// Abort the whole batch (the job stays resumable).
     Abort,
 }
 
@@ -55,19 +55,19 @@ pub fn spawn(
     tx
 }
 
-/// Benachrichtigung senden und das Ergebnis ins Log-Fenster schreiben.
+/// Sends a notification and reports the result in the log panel.
 async fn send_notification(cfg: Notify, n: Notification, emit: Emit) {
     let line = match notify::send(&cfg, &n).await {
         Ok(false) => return,
-        Ok(true) => format!("Benachrichtigung gesendet: {}", n.title),
-        Err(e) => format!("!! Benachrichtigung fehlgeschlagen ({}): {e}", n.event),
+        Ok(true) => tr!("notify.sent", title = n.title),
+        Err(e) => format!("!! {}", tr!("notify.failed", event = n.event, error = e)),
     };
     emit(RunnerEvent::Log { line });
 }
 
 fn save(job: &Job, jobs_dir: &Path, emit: &Emit) {
     if let Err(e) = job.save(jobs_dir) {
-        emit(RunnerEvent::Log { line: format!("!! Auftragsstatus nicht gespeichert: {e:#}") });
+        emit(RunnerEvent::Log { line: format!("!! {}", tr!("message.state_not_saved", error = format!("{e:#}"))) });
     }
 }
 
@@ -87,7 +87,7 @@ async fn run(
         if job.items[idx].status != ItemStatus::Pending {
             continue;
         }
-        // Befehle, die zwischen zwei Dateien eingingen, verwerfen – außer Abbruch
+        // Discard commands that arrived between two files, except abort
         while let Ok(cmd) = cmd_rx.try_recv() {
             if matches!(cmd, RunnerCmd::Abort) {
                 save(&job, &jobs_dir, &emit);
@@ -113,7 +113,7 @@ async fn run(
             Outcome::Done => (ItemStatus::Done, None),
             Outcome::Skipped(m) => (ItemStatus::Skipped, Some(m)),
             Outcome::Failed(m) => (ItemStatus::Failed, Some(m)),
-            Outcome::Aborted => (ItemStatus::Pending, Some("abgebrochen".into())),
+            Outcome::Aborted => (ItemStatus::Pending, Some(tr!("message.aborted"))),
         };
         save(&job, &jobs_dir, &emit);
         emit(RunnerEvent::ItemDone {
@@ -126,12 +126,12 @@ async fn run(
             return;
         }
         if job.items[idx].status == ItemStatus::Failed && notify.on_failure {
-            // im Hintergrund, damit die nächste Datei nicht auf den Befehl wartet
+            // in the background, so the next file does not wait for the command
             let n = Notification::item_failed(&job, idx);
             pending_notifications.push(tokio::spawn(send_notification(notify.clone(), n, emit.clone())));
         }
     }
-    // Kein Hinweis bei manuellem Abbruch (oben) – nur wenn der Auftrag durchgelaufen ist.
+    // Only after a complete run, not after a manual abort (handled above).
     for handle in pending_notifications {
         let _ = handle.await;
     }
@@ -155,12 +155,12 @@ async fn run_item(
 ) -> Outcome {
     let item = &job.items[idx];
     if item.dest.exists() {
-        return Outcome::Skipped("Ziel existiert bereits".into());
+        return Outcome::Skipped(tr!("message.target_exists"));
     }
     if let Some(dir) = item.dest.parent()
         && let Err(e) = tokio::fs::create_dir_all(dir).await
     {
-        return Outcome::Failed(format!("Zielverzeichnis: {e}"));
+        return Outcome::Failed(tr!("message.target_dir", error = e));
     }
     let part = part_path(&item.dest);
     let _ = tokio::fs::remove_file(&part).await;
@@ -175,7 +175,7 @@ async fn run_item(
     let mut log_file = match tokio::fs::File::create(log).await {
         Ok(f) => Some(f),
         Err(e) => {
-            emit(RunnerEvent::Log { line: format!("!! Logdatei {}: {e}", log.display()) });
+            emit(RunnerEvent::Log { line: format!("!! {}", tr!("message.log_file", path = log.display(), error = e)) });
             None
         }
     };
@@ -193,13 +193,13 @@ async fn run_item(
         .spawn()
     {
         Ok(c) => c,
-        Err(e) => return Outcome::Failed(format!("{} nicht startbar: {e}", job.ffmpeg)),
+        Err(e) => return Outcome::Failed(format!("{}: {e}", tr!("common.cannot_start", cmd = job.ffmpeg))),
     };
 
-    // Bildrate der Ausgabe: stderr-Task liest sie, Fortschritts-Task nutzt sie
+    // Output frame rate: read by the stderr task, used by the progress task
     let (fps_tx, fps_rx) = watch::channel(None::<f64>);
 
-    // Fortschritt von stdout
+    // Progress from stdout
     let stdout = child.stdout.take().expect("stdout piped");
     let emit_p = emit.clone();
     let progress_task = tokio::spawn(async move {
@@ -213,7 +213,7 @@ async fn run_item(
         }
     });
 
-    // stderr ins Log und in die UI; die letzten Zeilen für Fehlermeldungen behalten
+    // stderr goes to the log and the UI; keep the last lines for error messages
     let stderr = child.stderr.take().expect("stderr piped");
     let emit_l = emit.clone();
     let stderr_task = tokio::spawn(async move {
@@ -255,7 +255,7 @@ async fn run_item(
         st = child.wait() => st,
         cmd = cmd_rx.recv() => {
             interrupted = Some(match cmd {
-                Some(RunnerCmd::Skip) => Outcome::Skipped("vom Benutzer übersprungen".into()),
+                Some(RunnerCmd::Skip) => Outcome::Skipped(tr!("message.skipped_by_user")),
                 Some(RunnerCmd::Abort) | None => Outcome::Aborted,
             });
             let _ = child.start_kill();
@@ -272,11 +272,11 @@ async fn run_item(
     match status {
         Ok(st) if st.success() => {
             if item.dest.exists() {
-                return Outcome::Failed(format!("Ziel entstand während des Laufs, Ergebnis liegt in {}", part.display()));
+                return Outcome::Failed(tr!("message.target_appeared", path = part.display()));
             }
             match tokio::fs::rename(&part, &item.dest).await {
                 Ok(()) => Outcome::Done,
-                Err(e) => Outcome::Failed(format!("Umbenennen fehlgeschlagen: {e}")),
+                Err(e) => Outcome::Failed(tr!("message.rename_failed", error = e)),
             }
         }
         Ok(st) => {
@@ -286,7 +286,7 @@ async fn run_item(
         }
         Err(e) => {
             let _ = tokio::fs::remove_file(&part).await;
-            Outcome::Failed(format!("Warten auf ffmpeg: {e}"))
+            Outcome::Failed(tr!("message.wait_failed", error = e))
         }
     }
 }

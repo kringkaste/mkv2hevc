@@ -1,4 +1,4 @@
-//! Screen 4: Batch beobachten.
+//! Screen 4: watch the batch.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
@@ -29,12 +29,12 @@ impl App {
             KeyCode::Char('s') => {
                 if let Some(i) = run.current {
                     let name = file_name(&run.job.items[i].src);
-                    self.confirm("Überspringen", format!("{name} abbrechen und mit der nächsten Datei weitermachen?"), Action::SkipCurrent);
+                    self.confirm(&tr!("run.skip"), tr!("run.skip_text", file = name), Action::SkipCurrent);
                 }
             }
             KeyCode::Char('q') | KeyCode::Esc => self.confirm(
-                "Batch abbrechen",
-                "Aktuelle Datei abbrechen und den Batch stoppen?\nDer Auftrag kann beim nächsten Start fortgesetzt werden.",
+                &tr!("run.abort"),
+                tr!("run.abort_text"),
                 Action::AbortRun,
             ),
             _ => {}
@@ -62,7 +62,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
     let (done, skipped, failed, pending) =
         (count(ItemStatus::Done), count(ItemStatus::Skipped), count(ItemStatus::Failed), count(ItemStatus::Pending));
 
-    // Gesamtfortschritt gewichtet nach Dauer (übersprungene Dateien zählen nicht)
+    // Overall progress weighted by duration (skipped files do not count)
     let dur = |i: &crate::job::JobItem| i.duration.unwrap_or(0.0);
     let total: f64 = items.iter().filter(|i| i.status != ItemStatus::Skipped).map(dur).sum();
     let cur_done = run.progress.map(|p| p.out_time).unwrap_or(0.0);
@@ -71,19 +71,23 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
     let speed = run.progress.map(|p| p.speed).unwrap_or(0.0);
 
     let state = match run.finished {
-        None => Span::styled("läuft", Style::default().fg(Color::Green).bold()),
-        Some(false) => Span::styled("abgeschlossen", Style::default().fg(Color::Green).bold()),
-        Some(true) => Span::styled("abgebrochen – beim nächsten Start fortsetzbar", Style::default().fg(Color::Yellow).bold()),
+        None => Span::styled(tr!("run.state_running"), Style::default().fg(Color::Green).bold()),
+        Some(false) => Span::styled(tr!("run.state_finished"), Style::default().fg(Color::Green).bold()),
+        Some(true) => Span::styled(tr!("run.state_aborted"), Style::default().fg(Color::Yellow).bold()),
     };
     let summary_text = vec![
         Line::from(vec![
-            Span::raw(format!("Auftrag {}  →  {}   ", run.job.id, run.job.target_dir.display())),
+            Span::raw(format!("{}  →  {}   ", tr!("run.job", id = run.job.id), run.job.target_dir.display())),
             state,
         ]),
-        Line::from(format!(
-            "{} Dateien: {done} fertig, {skipped} übersprungen, {failed} Fehler, {pending} offen   Laufzeit {}",
-            items.len(),
-            fmt_duration(run.runtime.unwrap_or_else(|| run.started.elapsed()).as_secs_f64())
+        Line::from(tr!(
+            "run.counts",
+            total = items.len(),
+            done = done,
+            skipped = skipped,
+            failed = failed,
+            pending = pending,
+            runtime = fmt_duration(run.runtime.unwrap_or_else(|| run.started.elapsed()).as_secs_f64())
         )),
     ];
     f.render_widget(Paragraph::new(summary_text), summary);
@@ -91,10 +95,10 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
     let overall_eta = if speed > 0.0 { (total - done_secs) / speed } else { f64::NAN };
     f.render_widget(
         Gauge::default()
-            .block(Block::bordered().border_type(BorderType::Rounded).title(" Gesamt "))
+            .block(Block::bordered().border_type(BorderType::Rounded).title(format!(" {} ", tr!("run.overall"))))
             .gauge_style(Style::default().fg(Color::Blue))
             .ratio(ratio)
-            .label(format!("{:.1}%  ·  Rest ca. {}", ratio * 100.0, fmt_eta(overall_eta))),
+            .label(format!("{:.1}%  ·  {}", ratio * 100.0, tr!("run.eta_about", eta = fmt_eta(overall_eta)))),
         overall,
     );
 
@@ -108,18 +112,18 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
             (
                 r,
                 format!(
-                    "{:.1}%  ·  {} / {}  ·  {:.0} fps  ·  {:.2}x  ·  Rest {}",
+                    "{:.1}%  ·  {} / {}  ·  {:.0} fps  ·  {:.2}x  ·  {}",
                     r * 100.0,
                     fmt_duration(p.out_time),
                     fmt_duration(d),
                     p.fps,
                     p.speed,
-                    fmt_eta(eta)
+                    tr!("run.eta", eta = fmt_eta(eta))
                 ),
                 format!(" {} → {} ", file_name(&item.src), crate::naming::display_rel(&item.dest, &run.job.target_dir)),
             )
         }
-        (None, _) => (0.0, String::new(), " Aktuelle Datei ".into()),
+        (None, _) => (0.0, String::new(), format!(" {} ", tr!("run.current_file"))),
     };
     f.render_widget(
         Gauge::default()
@@ -164,12 +168,20 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
             Constraint::Fill(1),
         ],
     )
-    .header(Row::new(["#", "Status", "Quelle", "Ziel", "Typ", "Dauer", "Meldung"]).style(Style::default().fg(Color::Yellow).bold()))
+    .header(Row::new([
+        "#".to_string(),
+        "Status".into(),
+        tr!("run.col_source"),
+        tr!("run.col_target"),
+        tr!("run.col_type"),
+        tr!("run.col_duration"),
+        tr!("run.col_message"),
+    ]).style(Style::default().fg(Color::Yellow).bold()))
     .row_highlight_style(selected_style())
-    .block(Block::bordered().border_type(BorderType::Rounded).title(" Dateien "));
+    .block(Block::bordered().border_type(BorderType::Rounded).title(format!(" {} ", tr!("run.files"))));
     f.render_stateful_widget(table, list, &mut run.table);
 
-    // Log-Tail
+    // Log tail
     let height = log.height.saturating_sub(2) as usize;
     let mut lines: Vec<Line> = Vec::new();
     if !run.cmdline.is_empty() {
@@ -178,8 +190,8 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
     let skip = run.log.len().saturating_sub(height.saturating_sub(lines.len()));
     lines.extend(run.log.iter().skip(skip).map(|l| Line::from(l.clone())));
     let log_title = match &run.log_path {
-        Some(p) => format!(" ffmpeg-Log – {} ", p.display()),
-        None => " ffmpeg-Log ".into(),
+        Some(p) => format!(" {} – {} ", tr!("run.log"), p.display()),
+        None => format!(" {} ", tr!("run.log")),
     };
     f.render_widget(
         Paragraph::new(lines).block(Block::bordered().border_type(BorderType::Rounded).title(log_title)),
@@ -187,8 +199,13 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
     );
 
     if run.finished.is_some() {
-        hints(&[("↑↓", "Auswahl"), ("Enter", "neuer Auftrag"), ("q", "Ende")])
+        hints(&[("↑↓", &tr!("common.select")), ("Enter", &tr!("run.hint_new_job")), ("q", &tr!("common.quit"))])
     } else {
-        hints(&[("↑↓", "Auswahl"), ("s", "Datei überspringen"), ("q/Esc", "Batch abbrechen"), ("Ctrl+C", "abbrechen & beenden")])
+        hints(&[
+            ("↑↓", &tr!("common.select")),
+            ("s", &tr!("run.hint_skip")),
+            ("q/Esc", &tr!("run.abort")),
+            ("Ctrl+C", &tr!("run.hint_abort_quit")),
+        ])
     }
 }

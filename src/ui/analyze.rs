@@ -1,4 +1,4 @@
-//! Screen 2: Scan-Typ-Erkennung pro Datei, mit manuellem Override.
+//! Screen 2: scan type detection per file, with manual override.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,8 +16,8 @@ use crate::probe::fmt_duration;
 use crate::scan::{self, ScanType};
 
 impl App {
-    /// Dateien, deren verwendeter Typ von der Mehrheit ihres Verzeichnisses
-    /// abweicht, mit dem Typ der Mehrheit.
+    /// Files whose used type differs from the majority of their directory,
+    /// mapped to the type of the majority.
     fn scan_outliers(&self) -> HashMap<PathBuf, ScanType> {
         let mut dirs: HashMap<&Path, Vec<(&PathBuf, ScanType)>> = HashMap::new();
         for p in &self.job_files {
@@ -49,14 +49,14 @@ impl App {
                 }
             }
             KeyCode::Char('T') => {
-                // Override der markierten Zeile auf alle Dateien übertragen
+                // Apply the override of the selected row to all files
                 let ov = self.job_files.get(cur).and_then(|p| self.analysis.get(p)).and_then(|e| e.override_scan);
                 for p in &self.job_files {
                     if let Some(e) = self.analysis.get_mut(p) {
                         e.override_scan = ov;
                     }
                 }
-                self.set_status("Override auf alle Dateien übertragen");
+                self.set_status(tr!("analyze.override_all"));
             }
             KeyCode::Char('r') => {
                 if let Some(p) = self.job_files.get(cur).cloned() {
@@ -71,7 +71,7 @@ impl App {
                 if self.analysis_complete() {
                     self.screen = Screen::Target;
                 } else {
-                    self.set_status("Analyse noch nicht abgeschlossen (oder Fehler ohne Override)");
+                    self.set_status(tr!("analyze.incomplete"));
                 }
             }
             _ => {}
@@ -79,7 +79,7 @@ impl App {
     }
 }
 
-/// Auto → progressiv → interlaced TFF → interlaced BFF → telecined → Auto
+/// auto → progressive → interlaced TFF → interlaced BFF → telecined → auto
 fn next_override(cur: Option<ScanType>) -> Option<ScanType> {
     match cur {
         None => Some(ScanType::ALL[0]),
@@ -100,7 +100,17 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
         .filter(|p| app.analysis.get(*p).is_some_and(|e| matches!(e.state, AnalysisState::Done(..) | AnalysisState::Failed(_))))
         .count();
 
-    let header = Row::new(["#", "Datei", "Dauer", "Video", "fps", "Audio", "UT", "Erkannt", "Verwendet"])
+    let header = Row::new([
+        "#".to_string(),
+        tr!("analyze.col_file"),
+        tr!("analyze.col_duration"),
+        "Video".into(),
+        "fps".into(),
+        "Audio".into(),
+        tr!("analyze.col_subtitles"),
+        tr!("analyze.col_detected"),
+        tr!("analyze.col_used"),
+    ])
         .style(Style::default().fg(Color::Yellow).bold());
     let rows: Vec<Row> = app
         .job_files
@@ -125,18 +135,18 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
                     )
                 }
                 Some(AnalysisState::Running) => Default::default(),
-                Some(AnalysisState::Failed(_)) => (String::new(), String::new(), String::new(), String::new(), String::new(), Span::styled("Fehler", Style::default().fg(Color::Red))),
+                Some(AnalysisState::Failed(_)) => (String::new(), String::new(), String::new(), String::new(), String::new(), Span::styled(tr!("common.error"), Style::default().fg(Color::Red))),
                 _ => Default::default(),
             };
             let detected = match e.map(|e| &e.state) {
-                Some(AnalysisState::Running) => Span::styled("analysiere …", Style::default().fg(Color::Cyan)),
-                Some(AnalysisState::Queued) | None => Span::styled("wartet", Style::default().fg(Color::DarkGray)),
+                Some(AnalysisState::Running) => Span::styled(tr!("analyze.running"), Style::default().fg(Color::Cyan)),
+                Some(AnalysisState::Queued) | None => Span::styled(tr!("status.pending"), Style::default().fg(Color::DarkGray)),
                 _ => detected,
             };
             let mark = if outliers.contains_key(p) { "≠ " } else { "" };
             let used = match e {
                 Some(e) if e.override_scan.is_some() => {
-                    Span::styled(format!("{mark}{} (manuell)", e.override_scan.unwrap()), Style::default().fg(Color::Magenta).bold())
+                    Span::styled(format!("{mark}{} {}", e.override_scan.unwrap(), tr!("analyze.manual")), Style::default().fg(Color::Magenta).bold())
                 }
                 Some(e) => match e.effective_scan() {
                     Some(s) => Span::styled(format!("{mark}{s}"), scan_style(s)),
@@ -177,14 +187,14 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
         Block::bordered()
             .border_type(BorderType::Rounded)
             .title(if outliers.is_empty() {
-                format!(" Analyse {done}/{} ", app.job_files.len())
+                format!(" {} ", tr!("analyze.title", done = done, total = app.job_files.len()))
             } else {
-                format!(" Analyse {done}/{} – ≠ {} weichen vom übrigen Verzeichnis ab ", app.job_files.len(), outliers.len())
+                format!(" {} ", tr!("analyze.title_outliers", done = done, total = app.job_files.len(), count = outliers.len()))
             }),
     );
     f.render_stateful_widget(table, table_area, &mut app.analyze_state);
 
-    // Details zur markierten Zeile
+    // Details of the selected row
     let sel = app.analyze_state.selected().and_then(|i| app.job_files.get(i));
     let mut lines: Vec<Line> = match sel.and_then(|p| app.analysis.get(p)).map(|e| &e.state) {
         Some(AnalysisState::Done(info, det)) => {
@@ -194,16 +204,22 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
                     .samples
                     .iter()
                     .map(|s| {
-                        let t = s.scan.map(|t| t.to_string()).unwrap_or_else(|| "nicht auswertbar".into());
+                        let t = s.scan.map(|t| t.to_string()).unwrap_or_else(|| tr!("analyze.unusable"));
                         format!("{:.0}%: {t}", s.position * 100.0)
                     })
                     .collect();
-                l.push(Line::from(format!("Stichproben: {}", parts.join("  ·  "))));
+                l.push(Line::from(tr!("analyze.samples", list = parts.join("  ·  "))));
             }
             if let Some(s) = det.idet {
-                l.push(Line::from(format!(
-                    "Multi frame: TFF {}  BFF {}  progressiv {}  unbestimmt {}   Wiederholte Felder: keine {}  oben {}  unten {}",
-                    s.tff, s.bff, s.progressive, s.undetermined, s.rep_neither, s.rep_top, s.rep_bottom
+                l.push(Line::from(tr!(
+                    "analyze.stats",
+                    tff = s.tff,
+                    bff = s.bff,
+                    progressive = s.progressive,
+                    undetermined = s.undetermined,
+                    neither = s.rep_neither,
+                    top = s.rep_top,
+                    bottom = s.rep_bottom
                 )));
             }
             l.push(Line::from(format!(
@@ -216,24 +232,24 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Line<'static> {
         _ => vec![],
     };
     if let Some(m) = sel.and_then(|p| outliers.get(p)) {
-        let text = format!("≠ Die meisten Dateien in diesem Verzeichnis sind {m} – bitte prüfen, mit t ändern");
+        let text = tr!("analyze.outlier", scan = m);
         lines.insert(0, Line::from(Span::styled(text, Style::default().fg(Color::LightRed))));
     }
     f.render_widget(
         Paragraph::new(lines)
             .wrap(Wrap { trim: false })
-            .block(Block::bordered().border_type(BorderType::Rounded).title(" Details ")),
+            .block(Block::bordered().border_type(BorderType::Rounded).title(format!(" {} ", tr!("analyze.details")))),
         detail,
     );
 
     hints(&[
-        ("↑↓", "Auswahl"),
-        ("t", "Typ ändern"),
-        ("T", "Typ für alle"),
-        ("r", "neu analysieren"),
-        ("p", "Profile"),
-        ("Esc", "zurück"),
-        ("n", "weiter"),
+        ("↑↓", &tr!("common.select")),
+        ("t", &tr!("analyze.hint_type")),
+        ("T", &tr!("analyze.hint_type_all")),
+        ("r", &tr!("analyze.hint_again")),
+        ("p", &tr!("common.profiles")),
+        ("Esc", &tr!("common.back")),
+        ("n", &tr!("common.next")),
     ])
 }
 
