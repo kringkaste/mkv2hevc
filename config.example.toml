@@ -1,0 +1,79 @@
+# mkv2hevc – Beispielkonfiguration
+# Ablage: ~/.config/mkv2hevc/config.toml (wird beim ersten Start mit Defaults angelegt)
+
+[tools]
+ffmpeg = "ffmpeg"
+ffprobe = "ffprobe"
+
+[paths]
+# Startverzeichnis des Browsers (sonst aktuelles Verzeichnis bzw. CLI-Argument)
+# source = "/srv/archiv/makemkv"
+# Vorbelegung für das Zielverzeichnis
+# target = "/srv/archiv/hevc"
+
+[analysis]
+# Anzahl der idet-Stichproben (gleichmäßig über die Laufzeit verteilt) und Frames pro Stichprobe
+samples = 5
+sample_frames = 400
+# Mindestanteil auswertbarer Frames, damit eine Stichprobe zählt (dunkle/ruhige Szenen fallen heraus)
+min_determined = 0.3
+# Anteil interlaced erkannter Frames, ab dem eine Quelle als interlaced gilt
+interlace_threshold = 0.2
+# Anteil wiederholter Felder (nur bei 29.97 fps), ab dem eine Quelle als telecined gilt
+telecine_threshold = 0.25
+# Mindestanteil der dominanten Halbbildreihenfolge (TFF/BFF); darunter gelten
+# die Treffer als Fehlalarme: progressiv, aber als unsicher markiert
+field_dominance = 0.8
+
+[naming]
+# Platzhalter: {title} {season} {index} {src}; Zahlen mit :02 auffüllen
+template = "{title} - S{season:02}E{index:02}"
+# Template im Film-Modus (F2 im Ziel-Screen), {title} ist dort der Titel der einzelnen Datei
+movie_template = "{title}/{title}"
+# \ : * ? " < > | durch - ersetzen (SMB/Windows-kompatibel)
+windows_safe = true
+
+[notify]
+# Shell-Befehl (sh -c), der am Ende eines Auftrags ausgeführt wird. Leer = keine Benachrichtigung.
+# Testen mit: mkv2hevc --test-notify
+#
+# Umgebungsvariablen für den Befehl:
+#   MKV2HEVC_EVENT    finished | item_failed
+#   MKV2HEVC_STATUS   ok | errors (finished) bzw. failed (item_failed)
+#   MKV2HEVC_TITLE    kurzer Betreff (nur ASCII, für Header geeignet)
+#   MKV2HEVC_SUMMARY  eine Zeile
+#   MKV2HEVC_BODY     mehrzeilig, inkl. Liste fehlgeschlagener/übersprungener Dateien
+#   MKV2HEVC_HOST, MKV2HEVC_JOB_ID, MKV2HEVC_TARGET_DIR, MKV2HEVC_RUNTIME (nur finished)
+#   MKV2HEVC_TOTAL, MKV2HEVC_DONE, MKV2HEVC_FAILED, MKV2HEVC_SKIPPED
+#   nur item_failed: MKV2HEVC_FILE, MKV2HEVC_DEST, MKV2HEVC_MESSAGE, MKV2HEVC_LOG
+#
+# Beispiel ntfy (Push aufs Handy; Topic-Name wie ein Passwort wählen oder eigenen Server nutzen):
+# command = 'curl -fsS -m 20 -H "Title: $MKV2HEVC_TITLE" -H "Tags: $MKV2HEVC_STATUS" -d "$MKV2HEVC_BODY" https://ntfy.sh/MEIN-GEHEIMES-TOPIC'
+#
+# Beispiel E-Mail über sendmail (z.B. msmtp oder postfix auf dem Server):
+# command = 'printf "To: %s\nSubject: %s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n" "ich@example.org" "$MKV2HEVC_TITLE" "$MKV2HEVC_BODY" | sendmail -t'
+#
+# Beispiel E-Mail über mail/mailx:
+# command = 'printf "%s\n" "$MKV2HEVC_BODY" | mail -s "$MKV2HEVC_TITLE" ich@example.org'
+command = ""
+# Den Befehl zusätzlich sofort ausführen, wenn eine einzelne Datei fehlschlägt
+on_failure = true
+# Terminal-Glocke bei Fehler und am Ende (tmux markiert das Fenster in der Statuszeile)
+bell = true
+
+# Basisprofil für progressive Quellen
+[profiles.progressive]
+video_codec = "libx265"
+crf = 20.0
+preset = "slow"
+x265_params = ""
+video_filter = ""
+extra_args = ["-pix_fmt", "yuv420p"]   # 8 Bit 4:2:0; für 10 Bit "yuv420p10le"
+
+# interlaced/telecined erben alle nicht gesetzten Felder von progressive.
+# {parity} wird durch die erkannte Halbbildreihenfolge (tff/bff) ersetzt.
+[profiles.interlaced]
+video_filter = "bwdif=mode=send_frame:parity={parity}:deint=all"
+
+[profiles.telecined]
+video_filter = "fieldmatch,decimate"
