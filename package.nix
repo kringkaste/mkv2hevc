@@ -22,6 +22,7 @@ rustPlatform.buildRustPackage {
       ./locales
       ./src
       ./config.example.toml
+      ./LICENSE
     ];
   };
   cargoLock.lockFile = ./Cargo.lock;
@@ -32,10 +33,12 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     wrapProgram $out/bin/mkv2hevc --prefix PATH : ${lib.makeBinPath [ ffmpeg ]}
     install -Dm644 config.example.toml -t $out/share/doc/mkv2hevc
+    install -Dm644 LICENSE -t $out/share/licenses/mkv2hevc
   '';
 
   meta = {
     description = "TUI for batch-converting MakeMKV DVD rips to H.265";
+    license = lib.licenses.mit;
     mainProgram = "mkv2hevc";
     platforms = lib.platforms.linux;
   };

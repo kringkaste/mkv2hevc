@@ -1,7 +1,5 @@
 # mkv2hevc
 
-[Deutsch](README.de.md)
-
 TUI (Rust + ratatui) for batch-converting MakeMKV DVD rips to H.265.
 
 - Browse the file system and collect MKVs into a job **in the order you want**
@@ -148,3 +146,7 @@ ffprobe `field_order` only decides the type if idet fails – progressive PAL DV
 - `≠` = the type differs from the majority of the files in the same directory (from 3 files on).
 
 All thresholds are in `[analysis]` in the config.
+
+## License
+
+[MIT](LICENSE)
